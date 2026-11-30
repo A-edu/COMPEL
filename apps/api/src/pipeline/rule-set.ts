@@ -292,6 +292,13 @@ export const CHECKS: readonly CheckDefinition[] = [
   ...PURPOSE_CHECKS,
 ];
 
+// The checks that involve the RoPA entry in any way: exactly those the
+// requester may not see (§3.6). A correction of the RoPA entry runs these
+// again and reuses the request's other findings (§10).
+export const ROPA_DEPENDENT_CHECKS: readonly string[] = CHECKS.filter(
+  (check) => !check.requesterVisible,
+).map((check) => check.id);
+
 export function checkById(id: string): CheckDefinition {
   const check = CHECKS.find((c) => c.id === id);
   if (!check) throw new Error(`Unknown check "${id}".`);

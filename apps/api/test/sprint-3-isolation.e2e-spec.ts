@@ -4,6 +4,7 @@ import request from 'supertest';
 import type { PipelineRunner } from '../src/pipeline/pipeline-runner.service.js';
 import type { PipelineStep } from '../src/pipeline/pipeline-steps.js';
 import { CHECKS } from '../src/pipeline/rule-set.js';
+import { PROVIDER_ONLY_CORRECTION } from '../src/requests/request-correction.service.js';
 import { REQUEST_NOT_FOUND } from '../src/requests/request-scope.js';
 import { NOT_FLAGGED } from '../src/requests/review-decision.service.js';
 import { buildPlaceholderPdf } from '../src/seed/placeholder-pdf.js';
@@ -25,8 +26,6 @@ import { findingsFor, standInChecks, useSteps } from './pipeline-helpers.js';
 // request from A to B, and a compliance officer. Stand-in checks stand where
 // extraction (§6) and the purpose check (§7.3) will be.
 //
-// Rows of §12 that need §10 (corrections) are listed as todo until it is
-// built.
 
 const ROPA_PDF = buildPlaceholderPdf(['SYNTHETIC — DEMO DATA', 'RoPA entry']);
 const OBJECTION = 'Objection text only the provider and officers may read.';
@@ -266,6 +265,15 @@ describe('Sprint 3 access and isolation (e2e, §12)', () => {
       contentType: 'application/pdf',
     });
   }
+
+  const correct = (id: string, cookie: string) =>
+    request(server())
+      .post(`/api/requests/${id}/corrections`)
+      .set('Cookie', cookie)
+      .attach('ropaDocument', ROPA_PDF, {
+        filename: 'ropa-corrected.pdf',
+        contentType: 'application/pdf',
+      });
 
   const decide = (id: string, cookie: string, body: object = {}) =>
     request(server())
@@ -755,7 +763,37 @@ describe('Sprint 3 access and isolation (e2e, §12)', () => {
       ).expect(200);
       expect(officerCase.body.extraction).toBeNull();
     });
-    it.todo('sees its own corrections (§10)');
+    it('sees its own corrections, and opens them; A sees nothing of them (§10)', async () => {
+      const req = await reviewed({ 'FL-12': 'NOT_FOUND' });
+      const before = await requesterView(req.id);
+      await correct(req.id, cookies.b).expect(201);
+      await pipeline.drain();
+
+      const detail = await get(`/requests/${req.id}`, cookies.b).expect(200);
+      const corrections = detail.body.providerResponse.corrections as {
+        createdAt: string;
+        document: { id: string; originalName: string };
+      }[];
+      expect(corrections).toHaveLength(1);
+      expect(corrections[0].document.originalName).toBe('ropa-corrected.pdf');
+      await get(
+        `/requests/${req.id}/documents/${corrections[0].document.id}`,
+        cookies.b,
+      ).expect(200);
+
+      const after = await requesterView(req.id);
+      expect(after.detail.body).toEqual(before.detail.body);
+      expect(after.row).toEqual(before.row);
+      await get(
+        `/requests/${req.id}/documents/${corrections[0].document.id}`,
+        cookies.a,
+      ).expect(404);
+      expectNothingForTheRequester(
+        after.detail.text,
+        JSON.stringify(after.row),
+      );
+      expect(after.detail.text).not.toContain('ropa-corrected.pdf');
+    });
   });
 
   describe('C, another entity', () => {
@@ -911,9 +949,23 @@ describe('Sprint 3 access and isolation (e2e, §12)', () => {
       await pipeline.drain();
     });
 
-    it.todo(
-      'A cannot submit a correction; C and the officer get "not found" (§10)',
-    );
+    it('cannot let anyone but the provider correct: A is refused, C and the officer get "not found" (§10)', async () => {
+      const req = await reviewed({ 'FL-12': 'NOT_FOUND' });
+
+      const byA = await correct(req.id, cookies.a).expect(403);
+      expect(byA.body).toEqual({ message: PROVIDER_ONLY_CORRECTION });
+      const byC = await correct(req.id, cookies.c).expect(404);
+      expect(byC.body).toEqual({ message: REQUEST_NOT_FOUND });
+      const unknown = await correct(UNKNOWN_ID, cookies.c).expect(404);
+      expect(unknown.body).toEqual(byC.body);
+      await correct(req.id, cookies.officer).expect(404);
+      await expect(
+        prisma.correction.count({ where: { requestId: req.id } }),
+      ).resolves.toBe(0);
+      await expect(
+        prisma.pipelineRun.count({ where: { requestId: req.id } }),
+      ).resolves.toBe(1);
+    });
   });
 
   it('never records a rejection by the system', async () => {

@@ -1,5 +1,11 @@
 import type { FindingResult, Position, PrismaClient } from '@prisma/client';
 import { draftFinding, type FindingDraft } from '../src/pipeline/findings.js';
+import {
+  EXTRACT_STEP,
+  type DocumentExtraction,
+  type ExtractionResult,
+} from '../src/pipeline/extraction.js';
+import { runsCheck } from '../src/pipeline/check-scope.js';
 import type { PipelineStep } from '../src/pipeline/pipeline-steps.js';
 import { CHECKS, RULE_SET_VERSION } from '../src/pipeline/rule-set.js';
 
@@ -33,8 +39,9 @@ export function findingsFor(
 }
 
 // A pipeline of one step that saves the findings of findingsFor(results),
-// with the rule-set version the run recorded. `leaveOut` drops checks, as a
-// pipeline missing a step would.
+// with the rule-set version the run recorded, for the checks the run
+// performs (all, or a correction's RoPA-dependent ones, §10). `leaveOut`
+// drops checks, as a pipeline missing a step would.
 export function standInChecks(
   results: Record<string, FindingResult> = {},
   leaveOut: string[] = [],
@@ -45,12 +52,47 @@ export function standInChecks(
       run: async (ctx) => ({
         result: {
           findings: findingsFor(results, ctx.ruleSetVersion).filter(
-            (f) => !leaveOut.includes(f.checkId),
+            (f) => !leaveOut.includes(f.checkId) && runsCheck(ctx, f.checkId),
           ),
         },
       }),
     },
   ];
+}
+
+// A stand-in extraction step (§6) with no model: like the real one, it keeps
+// what the run already holds (a correction's run starts with the requester's
+// documents, §10) and reads only the documents left, giving every field as
+// not found. `read` lists the documents it read, in order, across runs.
+export function standInExtraction(): { step: PipelineStep; read: string[] } {
+  const read: string[] = [];
+  const step: PipelineStep = {
+    name: EXTRACT_STEP,
+    run: async (ctx) => {
+      const previous = ctx.results[EXTRACT_STEP] as
+        ExtractionResult | undefined;
+      const done = previous?.documents ?? [];
+      const fresh: DocumentExtraction[] = ctx.documents
+        .filter((doc) => !done.some((d) => d.documentId === doc.id))
+        .map((doc) => {
+          read.push(doc.id);
+          return {
+            documentId: doc.id,
+            kind: doc.kind,
+            fields: {},
+            extractedAt: new Date().toISOString(),
+          };
+        });
+      return {
+        result: {
+          model: 'stand-in-model',
+          instructionsVersion: 'extract-test',
+          documents: [...done, ...fresh],
+        } satisfies ExtractionResult,
+      };
+    },
+  };
+  return { step, read };
 }
 
 // Replaces the steps a test app runs from now on (createTestApp keeps the

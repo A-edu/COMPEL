@@ -4,6 +4,7 @@ import type { SessionUser } from '../auth/session-user.js';
 import type { Direction } from './dto/list-requests.query.js';
 import { ACTIVE_REASON, isFlagged } from './flag-reasons.js';
 import { RequestScope } from './request-scope.js';
+import { requesterRun, requesterStatus } from './requester-status.js';
 import { statusChangedAt, visibleStage } from './status-changed-at.js';
 
 // One row of GET /requests (spec §4 -> List item). `flagged` is present only
@@ -56,9 +57,8 @@ export class RequestsListService {
         providerResponse: { select: { createdAt: true } },
         decision: { select: { createdAt: true } },
         pipelineRuns: {
-          select: { createdAt: true, endedAt: true },
+          select: { createdAt: true, endedAt: true, trigger: true },
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-          take: 1,
         },
       },
     });
@@ -72,23 +72,29 @@ export class RequestsListService {
         pipelineRuns,
         ...row
       }) => {
-        const flagged = isFlagged(row.status, flagReasons.length);
-        const providerFlagged = direction === 'received' && flagged;
-        // Same rule as requesterSeesUnderReview() in the detail.
-        const underReview =
-          direction === 'sent' &&
-          flagged &&
-          row.status === 'PROVIDER_RESPONDED' &&
-          pipelineRuns.length > 0;
+        const sent = direction === 'sent';
+        const providerFlagged =
+          !sent && isFlagged(row.status, flagReasons.length);
+        // The requester's rule, shared with its detail: a correction's run
+        // shows it nothing new, and never moves its Updated date (§15
+        // question 4).
+        const seen = sent
+          ? requesterStatus(row.status, flagReasons.length, pipelineRuns)
+          : { status: row.status, underReview: false };
+        const underReview = seen.underReview;
+        const run = sent ? requesterRun(pipelineRuns) : pipelineRuns[0];
         return {
           ...row,
+          status: seen.status,
           statusChangedAt: statusChangedAt(
-            visibleStage(row.status, providerFlagged || underReview),
+            visibleStage(seen.status, providerFlagged || underReview),
             {
               createdAt: row.createdAt,
               respondedAt: providerResponse?.createdAt ?? null,
               decidedAt: decision?.createdAt ?? null,
-              latestRun: pipelineRuns[0] ?? null,
+              latestRun: run
+                ? { createdAt: run.createdAt, endedAt: run.endedAt }
+                : null,
             },
           ),
           counterpartEntity:

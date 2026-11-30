@@ -15,6 +15,7 @@ import {
 import { isFlagged } from './flag-reasons.js';
 import {
   DOCUMENT_NOT_FOUND,
+  loadProviderResponse,
   SHARED_KINDS,
   type DocumentDownload,
   type ProviderResponseView,
@@ -108,14 +109,6 @@ export class ReviewCaseService {
           orderBy: [{ kind: 'asc' }, { createdAt: 'asc' }],
           select: { ...documentSelect, kind: true },
         },
-        providerResponse: {
-          select: {
-            position: true,
-            objectionReason: true,
-            createdAt: true,
-            ropaDocument: { select: documentSelect },
-          },
-        },
         flagReasons: {
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
           select: {
@@ -141,9 +134,13 @@ export class ReviewCaseService {
     const { decision } = request;
     const active = request.flagReasons.filter((r) => r.supersededAt === null);
     const report = await fullReportOf(this.prisma, request.id, decision);
-    const extraction = await extractionOf(this.prisma, request.id);
+    const [extraction, providerResponse] = await Promise.all([
+      extractionOf(this.prisma, request.id),
+      loadProviderResponse(this.prisma, request.id),
+    ]);
     return {
       ...request,
+      providerResponse,
       report,
       extraction,
       decision: decision && {

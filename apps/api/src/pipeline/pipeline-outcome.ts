@@ -27,7 +27,9 @@ const ALLOWED: Record<CheckKind, readonly FindingResult[]> = {
 //
 // 1. Stores this run's findings. A check this run repeats supersedes the
 //    earlier finding of that check and its flag reason (§3.2, §10), and any
-//    earlier pipeline-error reason is superseded.
+//    earlier pipeline-error reason is superseded. A run limited to some
+//    checks (a correction's) may save findings for those checks only; the
+//    request's other findings stand as they are.
 // 2. Raises a PIPELINE flag reason for every finding that is not passed or
 //    compatible, and a pipeline-error reason if any check of the rule set has
 //    no current finding (a check the pipeline did not run never passes).
@@ -42,6 +44,16 @@ export async function completeReview(
   results: Record<string, unknown>,
 ): Promise<void> {
   const drafts = collectFindings(results);
+  const { onlyChecks } = await tx.pipelineRun.findUniqueOrThrow({
+    where: { id: runId },
+    select: { onlyChecks: true },
+  });
+  if (
+    onlyChecks.length > 0 &&
+    drafts.some((draft) => !onlyChecks.includes(draft.checkId))
+  ) {
+    throw new PipelineError('A check step saved a finding outside its run.');
+  }
   const request = await tx.dataSharingRequest.findUniqueOrThrow({
     where: { id: requestId },
     select: { status: true, providerResponse: { select: { position: true } } },

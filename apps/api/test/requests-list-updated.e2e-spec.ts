@@ -269,7 +269,10 @@ describe('GET /requests -> statusChangedAt (e2e)', () => {
       });
     });
 
-    it("moves to the end of a later run, as a correction's would", async () => {
+    // Sprint 3 spec §15 question 4: a correction shows the requester nothing
+    // new, so its Updated date stays at the end of the response's run; the
+    // provider's moves to the correction's.
+    it("moves the provider's date to the end of a correction's run, and never the requester's", async () => {
       const req = await newRequest('Corrected');
       await respond(req.id, 'OBJECTED').expect(201);
       await pipeline.drain();
@@ -297,7 +300,7 @@ describe('GET /requests -> statusChangedAt (e2e)', () => {
       const iso = ended.toISOString();
       expect(iso).not.toBe(first.endedAt!.toISOString());
       expect(await changedAt(req.id)).toEqual({
-        requester: iso,
+        requester: first.endedAt!.toISOString(),
         provider: iso,
       });
     });

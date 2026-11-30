@@ -46,6 +46,32 @@ interface StepEntry {
   model: string;
 }
 
+// What a run starts from, other than a fresh run of every check: the checks
+// it is limited to and the step results it starts with (a correction's run,
+// §10, correction-plan.ts).
+export interface RunPlan {
+  onlyChecks: readonly string[];
+  stepResults: Record<string, unknown>;
+}
+
+const runInclude = {
+  request: {
+    include: {
+      documents: true,
+      providerResponse: true,
+      // The latest correction's RoPA entry replaces the original for the
+      // run (§10).
+      corrections: {
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: 1,
+        select: { documentId: true },
+      },
+      requestingEntity: { select: { name: true } },
+      providingEntity: { select: { name: true } },
+    },
+  },
+} satisfies Prisma.PipelineRunInclude;
+
 // Runs the automated review, one step per request (Sprint 3 spec §2.3, §4.3).
 //
 // - createRun() is called inside the provider's response transaction.
@@ -97,6 +123,7 @@ export class PipelineRunner implements OnModuleInit, OnModuleDestroy {
     tx: Prisma.TransactionClient,
     requestId: string,
     trigger: PipelineRunTrigger,
+    plan?: RunPlan,
   ): Promise<string> {
     const entries: StepEntry[] = this.steps().map((step) => ({
       step: step.name,
@@ -108,6 +135,12 @@ export class PipelineRunner implements OnModuleInit, OnModuleDestroy {
         trigger,
         models: entries as unknown as Prisma.InputJsonValue,
         ruleSetVersion: RULE_SET_VERSION,
+        ...(plan
+          ? {
+              onlyChecks: [...plan.onlyChecks],
+              stepResults: toJson(plan.stepResults, 'plan'),
+            }
+          : {}),
       },
       select: { id: true },
     });
@@ -171,16 +204,7 @@ export class PipelineRunner implements OnModuleInit, OnModuleDestroy {
       });
       const run = await this.prisma.pipelineRun.findUniqueOrThrow({
         where: { id: runId },
-        include: {
-          request: {
-            include: {
-              documents: true,
-              providerResponse: true,
-              requestingEntity: { select: { name: true } },
-              providingEntity: { select: { name: true } },
-            },
-          },
-        },
+        include: runInclude,
       });
       if (run.startedAt && now - run.startedAt.getTime() > RUN_CAP_MS) {
         throw new PipelineError('The run exceeded its time limit.');
@@ -316,23 +340,20 @@ export class PipelineRunner implements OnModuleInit, OnModuleDestroy {
   }
 
   private context(
-    run: Prisma.PipelineRunGetPayload<{
-      include: {
-        request: {
-          include: {
-            documents: true;
-            providerResponse: true;
-            requestingEntity: { select: { name: true } };
-            providingEntity: { select: { name: true } };
-          };
-        };
-      };
-    }>,
+    run: Prisma.PipelineRunGetPayload<{ include: typeof runInclude }>,
     entry: StepEntry,
     results: Record<string, unknown>,
   ): PipelineContext {
     const response = run.request.providerResponse;
     if (!response) throw new PipelineError('The request has no response.');
+    // The requester's documents and the current RoPA entry: the latest
+    // correction's, or else the original. Earlier entries stay on the
+    // request but are never read again.
+    const ropaId =
+      run.request.corrections[0]?.documentId ?? response.ropaDocumentId;
+    const documents = run.request.documents.filter((doc) =>
+      doc.kind === 'ROPA' ? doc.id === ropaId : true,
+    );
     return {
       runId: run.id,
       request: {
@@ -343,7 +364,7 @@ export class PipelineRunner implements OnModuleInit, OnModuleDestroy {
         requestingEntity: run.request.requestingEntity.name,
         providingEntity: run.request.providingEntity.name,
       },
-      documents: run.request.documents.map((doc) => ({
+      documents: documents.map((doc) => ({
         id: doc.id,
         kind: doc.kind,
         originalName: doc.originalName,
@@ -354,6 +375,7 @@ export class PipelineRunner implements OnModuleInit, OnModuleDestroy {
       })),
       results,
       ruleSetVersion: run.ruleSetVersion,
+      ...(run.onlyChecks.length > 0 ? { checks: new Set(run.onlyChecks) } : {}),
       callModel: (request) =>
         this.model.generate({
           ...request,

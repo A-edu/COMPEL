@@ -1,5 +1,10 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import type { DocumentKind, Position, RequestStatus } from '@prisma/client';
+import type {
+  DocumentKind,
+  Position,
+  Prisma,
+  RequestStatus,
+} from '@prisma/client';
 import type { Readable } from 'node:stream';
 import type { SessionUser } from '../auth/session-user.js';
 import type { CheckReport, ReducedReport } from '../pipeline/check-report.js';
@@ -12,6 +17,7 @@ import { ACTIVE_REASON, DECIDED, isFlagged } from './flag-reasons.js';
 import { RequestScope, type RequestRole } from './request-scope.js';
 import { extractionOf, type ExtractionView } from './request-extraction.js';
 import { fullReportOf, reducedReportOf } from './request-report.js';
+import { requesterStatus, type RequesterStatus } from './requester-status.js';
 
 export const DOCUMENT_NOT_FOUND = 'Document not found.';
 
@@ -27,16 +33,60 @@ export interface RequestDocumentView {
   createdAt: Date;
 }
 
+export interface RopaDocumentView {
+  id: string;
+  originalName: string;
+  sizeBytes: number;
+  createdAt: Date;
+}
+
+// A corrected RoPA entry (Sprint 3 spec §10): when it was submitted, and its
+// document.
+export interface CorrectionView {
+  createdAt: Date;
+  document: RopaDocumentView;
+}
+
+// `ropaDocument` is always the original entry. `corrections` lists every
+// correction, oldest first; the last is the entry the latest run read.
 export interface ProviderResponseView {
-  ropaDocument: {
-    id: string;
-    originalName: string;
-    sizeBytes: number;
-    createdAt: Date;
-  };
+  ropaDocument: RopaDocumentView;
   position: Position;
   objectionReason: string | null;
   createdAt: Date;
+  corrections: CorrectionView[];
+}
+
+const ropaDocumentSelect = {
+  id: true,
+  originalName: true,
+  sizeBytes: true,
+  createdAt: true,
+} as const;
+
+// The provider's response with its corrections, for the provider and the
+// officer only (AGENTS.md -> Access rules 3).
+export async function loadProviderResponse(
+  db: Prisma.TransactionClient,
+  requestId: string,
+): Promise<ProviderResponseView | null> {
+  const [response, corrections] = await Promise.all([
+    db.providerResponse.findUnique({
+      where: { requestId },
+      select: {
+        position: true,
+        objectionReason: true,
+        createdAt: true,
+        ropaDocument: { select: ropaDocumentSelect },
+      },
+    }),
+    db.correction.findMany({
+      where: { requestId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { createdAt: true, document: { select: ropaDocumentSelect } },
+    }),
+  ]);
+  return response ? { ...response, corrections } : null;
 }
 
 // §4 detail. `providerResponse` and `flagged` are present only for the
@@ -139,11 +189,13 @@ export class RequestDetailService {
       );
       detail.extraction = await extractionOf(this.prisma, request.id);
     } else {
-      if (
-        await requesterSeesUnderReview(this.prisma, request.id, request.status)
-      ) {
-        detail.underReview = true;
-      }
+      const seen = await requesterStatusOf(
+        this.prisma,
+        request.id,
+        request.status,
+      );
+      detail.status = seen.status;
+      if (seen.underReview) detail.underReview = true;
       // Never loaded before an outcome, so the requester's detail cannot
       // carry any of the report by accident.
       if (DECIDED.includes(request.status)) {
@@ -196,43 +248,30 @@ export class RequestDetailService {
     });
   }
 
-  private async providerResponse(
+  private providerResponse(
     requestId: string,
   ): Promise<ProviderResponseView | null> {
-    const response = await this.prisma.providerResponse.findUnique({
-      where: { requestId },
-      select: {
-        position: true,
-        objectionReason: true,
-        createdAt: true,
-        ropaDocument: {
-          select: {
-            id: true,
-            originalName: true,
-            sizeBytes: true,
-            createdAt: true,
-          },
-        },
-      },
-    });
-    return response ?? null;
+    return loadProviderResponse(this.prisma, requestId);
   }
 }
 
-// Whether the requester sees "Under review" (Sprint 3 spec §2.7, §3.1): the
-// request went through the pipeline, was not auto-cleared and is undecided,
-// so it is flagged. A request flagged before Sprint 3 has no run and keeps
-// showing "Responded" (§5.7). The requester gets only this yes or no, never
-// the reasons.
-export async function requesterSeesUnderReview(
+// The status the requester is told (requester-status.ts): "Under review"
+// for a request the pipeline did not auto-clear, including while a
+// correction runs again. A request flagged before Sprint 3 has no run and
+// keeps showing "Responded" (§5.7). The requester gets only this, never the
+// reasons.
+async function requesterStatusOf(
   prisma: PrismaService,
   requestId: string,
   status: RequestStatus,
-): Promise<boolean> {
-  if (status !== 'PROVIDER_RESPONDED') return false;
+): Promise<RequesterStatus> {
   const [reasons, runs] = await Promise.all([
     prisma.flagReason.count({ where: { requestId, ...ACTIVE_REASON } }),
-    prisma.pipelineRun.count({ where: { requestId } }),
+    prisma.pipelineRun.findMany({
+      where: { requestId },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { trigger: true },
+    }),
   ]);
-  return runs > 0 && isFlagged(status, reasons);
+  return requesterStatus(status, reasons, runs);
 }

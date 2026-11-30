@@ -45,9 +45,15 @@ export interface PipelineContext {
     providingEntity?: string;
   };
   documents: PipelineDocument[];
-  // Saved step results so far, keyed by step name.
+  // Saved step results so far, keyed by step name. A correction's run
+  // starts with the earlier extraction of the requester's documents here,
+  // so the extract step reads only the corrected RoPA entry (§10).
   results: Readonly<Record<string, unknown>>;
   ruleSetVersion: string;
+  // The checks this run performs, or undefined for every check. A
+  // correction's run performs only the RoPA-dependent checks; a check step
+  // gives no finding for a check outside it (runsCheck()).
+  checks?: ReadonlySet<string>;
   callModel(
     request: Omit<ModelRequest, 'step' | 'model'>,
   ): Promise<ModelResponse>;

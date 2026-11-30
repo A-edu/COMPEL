@@ -86,6 +86,10 @@ export async function removeEntities(prisma: PrismaClient, entities: Entity[]) {
   await prisma.pipelineRun.deleteMany({
     where: { requestId: { in: requestIds } },
   });
+  // Corrections point to their documents (Sprint 3 spec §10).
+  await prisma.correction.deleteMany({
+    where: { requestId: { in: requestIds } },
+  });
   await prisma.providerResponse.deleteMany({
     where: { requestId: { in: requestIds } },
   });

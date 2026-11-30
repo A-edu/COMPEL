@@ -17,6 +17,31 @@ const DATASET_DIR = join(
   'dataset',
 );
 
+// The demo documents (docs/demo/sprint-3, spec §13), in the dataset's
+// layout: D2 and D3 are the correction case of §10.
+const DEMO_DIR = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '..',
+  '..',
+  '..',
+  '..',
+  'docs',
+  'demo',
+  'sprint-3',
+);
+
+export async function demoCase(
+  folder: string,
+): Promise<{ documents: DatasetDocument[] }> {
+  return JSON.parse(
+    await readFile(join(DEMO_DIR, folder, 'expected.json'), 'utf8'),
+  ) as { documents: DatasetDocument[] };
+}
+
+export function demoFile(folder: string, file: string): Promise<Buffer> {
+  return readFile(join(DEMO_DIR, folder, file));
+}
+
 export interface ExpectedField {
   state: 'found' | 'not_found' | 'ambiguous';
   quote?: string;

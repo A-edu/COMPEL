@@ -1,10 +1,7 @@
 import type { FindingResult } from '@prisma/client';
 import { type FieldReading, readExtraction } from '../extraction.js';
-import {
-  type CheckStepResult,
-  draftFinding,
-  evidenceOf,
-} from '../findings.js';
+import { type CheckStepResult, draftFinding, evidenceOf } from '../findings.js';
+import { runsCheck } from '../check-scope.js';
 import type { PipelineStep } from '../pipeline-steps.js';
 import { FIELD_NAMES, type FieldId } from '../rule-set.js';
 import { judge } from './judge.js';
@@ -45,6 +42,9 @@ const VERDICT: Record<
 export const purposeStep: PipelineStep = {
   name: PURPOSE_STEP,
   async run(ctx) {
+    if (!runsCheck(ctx, CHECK_ID)) {
+      return { result: { findings: [] } satisfies CheckStepResult };
+    }
     const extraction = readExtraction(ctx.results, ctx.documents);
     const requested = extraction.readings('F-R1');
     const purpose = extraction.readings('F-P2');
@@ -165,7 +165,9 @@ function sideBySide(
       return values.length === 0
         ? `${FIELD_NAMES[field]}: not stated.`
         : values
-            .map((v) => `${FIELD_NAMES[field]} (${v.documentName}): "${v.quote}"`)
+            .map(
+              (v) => `${FIELD_NAMES[field]} (${v.documentName}): "${v.quote}"`,
+            )
             .join('; ')
             .concat('.');
     })

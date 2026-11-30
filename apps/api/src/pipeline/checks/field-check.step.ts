@@ -6,6 +6,7 @@ import {
   evidenceOf,
   type FindingDraft,
 } from '../findings.js';
+import { runsCheck } from '../check-scope.js';
 import type { PipelineContext, PipelineStep } from '../pipeline-steps.js';
 import {
   type CheckDefinition,
@@ -36,7 +37,7 @@ export const fieldCheckStep: PipelineStep = {
   name: FIELD_CHECK_STEP,
   async run(ctx) {
     const extraction = readExtraction(ctx.results, ctx.documents);
-    const checks = checksOfKind('FIELD');
+    const checks = checksOfKind('FIELD').filter((c) => runsCheck(ctx, c.id));
 
     const findings = new Map<string, FindingDraft>();
     const toJudge: { check: CheckDefinition; readings: FieldReading[] }[] = [];
