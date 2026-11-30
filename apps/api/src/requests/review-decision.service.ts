@@ -9,6 +9,10 @@ import { RequestScope } from './request-scope.js';
 
 export const ALREADY_DECIDED = 'This request has already been decided.';
 export const NOT_FLAGGED = 'Only a flagged request can be decided.';
+// The provider corrected its RoPA entry first (Sprint 3 spec §10): the
+// request is being checked again, and the decision was not recorded.
+export const CORRECTED_FIRST =
+  'The provider corrected its RoPA entry, so the request is under automated review again. Your decision was not recorded.';
 
 @Injectable()
 export class ReviewDecisionService {
@@ -29,10 +33,21 @@ export class ReviewDecisionService {
         id: true,
         status: true,
         flagReasons: { where: ACTIVE_REASON, select: { id: true }, take: 1 },
+        pipelineRuns: {
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: 1,
+          select: { trigger: true },
+        },
       },
     });
     if (DECIDED.includes(request.status)) {
       throw new ConflictException(ALREADY_DECIDED);
+    }
+    if (
+      request.status === 'UNDER_AUTOMATED_REVIEW' &&
+      request.pipelineRuns[0]?.trigger === 'CORRECTION'
+    ) {
+      throw new ConflictException(CORRECTED_FIRST);
     }
     if (!isFlagged(request.status, request.flagReasons.length)) {
       throw new ConflictException(NOT_FLAGGED);
@@ -40,13 +55,25 @@ export class ReviewDecisionService {
 
     try {
       await this.prisma.$transaction(async (tx) => {
-        // Flag reasons are never removed, so a request found flagged above
-        // that no longer matches can only have been decided in between.
+        // A request found flagged above that no longer matches was decided,
+        // or corrected by the provider, in between. The correction claims
+        // the request with the same condition, so only one of the two takes
+        // effect (Sprint 3 spec §10).
         const { count } = await tx.dataSharingRequest.updateMany({
           where: this.scope.officerWhere({ id: request.id, ...FLAGGED }),
           data: { status: dto.outcome },
         });
-        if (count !== 1) throw new ConflictException(ALREADY_DECIDED);
+        if (count !== 1) {
+          const now = await tx.dataSharingRequest.findUniqueOrThrow({
+            where: { id: request.id },
+            select: { status: true },
+          });
+          throw new ConflictException(
+            now.status === 'UNDER_AUTOMATED_REVIEW'
+              ? CORRECTED_FIRST
+              : ALREADY_DECIDED,
+          );
+        }
 
         // The full check report as it stands now is stored with the
         // decision (Sprint 3 spec §9.3); none for a request with no run.

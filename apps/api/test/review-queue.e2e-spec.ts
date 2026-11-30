@@ -55,12 +55,16 @@ interface Queue {
 }
 
 // Every key anywhere in a JSON value.
+// Every key in a response, except inside a check report: the report
+// (Sprint 3 spec §3.6, §9.1) has its own `outcome`, which both parties may
+// see, and what each party gets of it is tested in
+// sprint-3-isolation.e2e-spec.ts.
 function keysOf(value: unknown): string[] {
   if (Array.isArray(value)) return value.flatMap(keysOf);
   if (value && typeof value === 'object') {
     return Object.entries(value).flatMap(([key, inner]) => [
       key,
-      ...keysOf(inner),
+      ...(key === 'report' ? [] : keysOf(inner)),
     ]);
   }
   return [];

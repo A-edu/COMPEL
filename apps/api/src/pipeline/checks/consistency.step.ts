@@ -6,6 +6,7 @@ import {
   evidenceOf,
   type FindingDraft,
 } from '../findings.js';
+import { runsCheck } from '../check-scope.js';
 import type { PipelineContext, PipelineStep } from '../pipeline-steps.js';
 import {
   type CheckDefinition,
@@ -41,7 +42,9 @@ export const consistencyStep: PipelineStep = {
   name: CONSISTENCY_STEP,
   async run(ctx) {
     const extraction = readExtraction(ctx.results, ctx.documents);
-    const checks = checksOfKind('CONSISTENCY');
+    const checks = checksOfKind('CONSISTENCY').filter((c) =>
+      runsCheck(ctx, c.id),
+    );
     const findings = new Map<string, FindingDraft>();
     const pending: {
       check: CheckDefinition;

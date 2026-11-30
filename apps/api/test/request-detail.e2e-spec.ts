@@ -300,6 +300,8 @@ describe('Request detail and downloads (e2e)', () => {
         position: 'OBJECTED',
         objectionReason: reason,
         createdAt: ropa.response.createdAt.toISOString(),
+        // No correction yet (Sprint 3 spec §10).
+        corrections: [],
       });
     });
 

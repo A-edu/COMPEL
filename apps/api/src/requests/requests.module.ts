@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { DocumentsModule } from '../documents/documents.module.js';
 import { PipelineModule } from '../pipeline/pipeline.module.js';
 import { StorageModule } from '../storage/storage.module.js';
+import { RequestCorrectionController } from './request-correction.controller.js';
+import { RequestCorrectionService } from './request-correction.service.js';
 import { RequestDetailController } from './request-detail.controller.js';
 import { RequestDetailService } from './request-detail.service.js';
 import { RequestResponseController } from './request-response.controller.js';
@@ -28,6 +30,7 @@ import { ReviewQueueService } from './review-queue.service.js';
     RequestSubmissionController,
     RequestDetailController,
     RequestResponseController,
+    RequestCorrectionController,
     ReviewQueueController,
     ReviewCaseController,
     ReviewDecisionController,
@@ -38,6 +41,7 @@ import { ReviewQueueService } from './review-queue.service.js';
     RequestSubmissionService,
     RequestDetailService,
     RequestResponseService,
+    RequestCorrectionService,
     ReviewQueueService,
     ReviewCaseService,
     ReviewDecisionService,

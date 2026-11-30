@@ -17,8 +17,8 @@ import { FLAG_SOURCE_PIPELINE } from './pipeline.constants.js';
 // set, the model setting or this code.
 //
 // This is the officer's and provider's view. The requester's reduced view
-// (§3.6) is built from it by §9.1 and keeps only findings whose
-// `requesterVisible` is true, the outcome, and nothing else.
+// (§3.6) is built from it by reduceReport() and keeps only the current
+// findings on the requester's own documents, and the outcome.
 
 export interface ReportFinding {
   checkId: string;
@@ -168,4 +168,71 @@ function summarise(
     parts.push('Another flag reason needs an officer’s decision.');
   }
   return `Not auto-cleared. ${parts.join(' ')}`;
+}
+
+// The requester's view of a report (Sprint 3 spec §3.6, §9.1): the outcome,
+// and the current findings of the checks that involve only the requester's
+// own documents, with their results, clauses and explanations. Built by
+// listing what may go in, never by removing what may not: no evidence, no
+// superseded finding, no run (its trigger would reveal a correction), no
+// summary, nothing from the RoPA entry, the position or the purpose
+// comparison. Only for a request that has an outcome.
+export interface ReducedReportFinding {
+  checkId: string;
+  checkName: string;
+  result: FindingResult;
+  citation: string;
+  ruleSetVersion: string;
+  explanation: string;
+}
+
+export interface ReducedReport {
+  outcome: DecisionOutcome;
+  findings: ReducedReportFinding[];
+}
+
+// Checks the current rule set lets the requester see. A stored finding goes
+// into the reduced report only if it was stored as requester-visible and its
+// check still is, so neither a bad record nor a later rule-set change can
+// widen what the requester gets.
+const REQUESTER_CHECKS: ReadonlySet<string> = new Set(
+  CHECKS.filter((check) => check.requesterVisible).map((check) => check.id),
+);
+
+const RESULTS: ReadonlySet<string> = new Set(Object.keys(RESULT_LABEL));
+
+export function reduceReport(
+  report: CheckReport,
+  outcome: DecisionOutcome,
+): ReducedReport {
+  const findings: unknown[] = Array.isArray(report?.findings)
+    ? report.findings
+    : [];
+  return {
+    outcome,
+    findings: findings.flatMap((raw): ReducedReportFinding[] => {
+      const f = raw as Partial<ReportFinding> | null;
+      if (
+        !f ||
+        f.requesterVisible !== true ||
+        f.superseded !== false ||
+        typeof f.checkId !== 'string' ||
+        !REQUESTER_CHECKS.has(f.checkId) ||
+        typeof f.result !== 'string' ||
+        !RESULTS.has(f.result)
+      ) {
+        return [];
+      }
+      return [
+        {
+          checkId: f.checkId,
+          checkName: String(f.checkName ?? ''),
+          result: f.result,
+          citation: String(f.citation ?? ''),
+          ruleSetVersion: String(f.ruleSetVersion ?? ''),
+          explanation: String(f.explanation ?? ''),
+        },
+      ];
+    }),
+  };
 }

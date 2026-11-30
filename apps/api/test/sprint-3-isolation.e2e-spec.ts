@@ -3,6 +3,8 @@ import { PrismaClient, type User } from '@prisma/client';
 import request from 'supertest';
 import type { PipelineRunner } from '../src/pipeline/pipeline-runner.service.js';
 import type { PipelineStep } from '../src/pipeline/pipeline-steps.js';
+import { CHECKS } from '../src/pipeline/rule-set.js';
+import { PROVIDER_ONLY_CORRECTION } from '../src/requests/request-correction.service.js';
 import { REQUEST_NOT_FOUND } from '../src/requests/request-scope.js';
 import { NOT_FLAGGED } from '../src/requests/review-decision.service.js';
 import { buildPlaceholderPdf } from '../src/seed/placeholder-pdf.js';
@@ -18,29 +20,51 @@ import {
   createTestRequest,
   type EntityFixture,
 } from './fixtures.js';
-import { standInChecks, useSteps } from './pipeline-helpers.js';
+import { findingsFor, standInChecks, useSteps } from './pipeline-helpers.js';
 
 // Sprint 3 spec §12: access and isolation, with entities A, B and C, a
 // request from A to B, and a compliance officer. Stand-in checks stand where
 // extraction (§6) and the purpose check (§7.3) will be.
 //
-// Rows of §12 that need §9.1 (the reports' screens), §9.2 (the extracted
-// fields) or §10 (corrections) are listed as todo until those are built.
 
 const ROPA_PDF = buildPlaceholderPdf(['SYNTHETIC — DEMO DATA', 'RoPA entry']);
 const OBJECTION = 'Objection text only the provider and officers may read.';
 const JUSTIFICATION = 'The retention period is missing from the request.';
 const UNKNOWN_ID = 'c000000000000000000000000';
 
-// Nothing of these may reach the requester before or after an outcome: the
-// findings and their clauses (one on its own documents, one on the RoPA),
-// the flag sources and texts, the RoPA document, the position, the report.
-const NEVER_FOR_THE_REQUESTER = [
-  'FL-05',
-  'CD-04',
-  'Law Art',
-  'IR Art',
-  'stand-in',
+// Text the checks below put in findings on the RoPA entry and in every
+// finding's evidence (secretChecks()).
+const ROPA_SECRET = 'Quoted from the RoPA entry';
+const EVIDENCE_SECRET = 'Quoted as evidence';
+// Text the stand-in extraction reads from the documents (standInExtract()).
+const EXTRACTED_SECRET = 'Read from a document by the extraction';
+const AMBIGUOUS_NOTE = 'Part of the document has no text layer.';
+
+// The checks that involve the RoPA entry, which the requester never sees
+// (§3.6), and their names.
+const ROPA_CHECKS = CHECKS.filter((c) => !c.requesterVisible);
+
+// Nothing of these may ever reach the requester, before or after an
+// outcome: the findings on the RoPA, the purpose comparison, the evidence,
+// the flag sources and texts, the RoPA document, the position, the
+// justification, who decided and the not-cleared summary.
+const ALWAYS_HIDDEN = [
+  ...ROPA_CHECKS.map((c) => c.id),
+  'Purpose compatibility',
+  'Collection purpose',
+  ROPA_SECRET,
+  EVIDENCE_SECRET,
+  EXTRACTED_SECRET,
+  AMBIGUOUS_NOTE,
+  'extraction',
+  'instructionsVersion',
+  'correctable',
+  'corrections',
+  'evidence',
+  'superseded',
+  'summary',
+  'trigger',
+  'requesterVisible',
   'PIPELINE',
   'PROVIDER_OBJECTION',
   OBJECTION,
@@ -50,11 +74,126 @@ const NEVER_FOR_THE_REQUESTER = [
   'OBJECTED',
   'flagReasons',
   'flagged',
-  'finding',
-  'report',
   'madeBy',
   'Not auto-cleared',
 ];
+
+// Before an outcome, nothing of the report either: no finding at all, not
+// even on the requester's own documents (§4.1).
+const NEVER_FOR_THE_REQUESTER = [
+  ...ALWAYS_HIDDEN,
+  'FL-05',
+  'Law Art',
+  'IR Art',
+  'stand-in',
+  'finding',
+  'report',
+];
+
+// Stand-in checks as findingsFor(results), with RoPA text in every RoPA
+// finding's explanation and evidence in every finding, so a test can show
+// none of it reaches the requester.
+function secretChecks(
+  results: Parameters<typeof findingsFor>[0] = {},
+): PipelineStep[] {
+  return [
+    {
+      name: 'secret-checks',
+      run: async (ctx) => ({
+        result: {
+          findings: findingsFor(results, ctx.ruleSetVersion).map((f) => ({
+            ...f,
+            explanation: f.requesterVisible
+              ? f.explanation
+              : `${f.explanation} ${ROPA_SECRET}.`,
+            evidence: [
+              {
+                documentId: 'stand-in-document',
+                documentName: f.requesterVisible
+                  ? 'request-form.pdf'
+                  : 'ropa-entry.pdf',
+                documentKind: f.requesterVisible ? 'REQUEST_FORM' : 'ROPA',
+                field: f.requesterVisible ? 'F-R5' : 'F-P2',
+                state: 'found',
+                value: EVIDENCE_SECRET,
+                quote: EVIDENCE_SECRET,
+              },
+            ],
+          })),
+        },
+      }),
+    },
+  ];
+}
+
+// A stand-in extraction step (§3.3): for every requester document, F-R1
+// found, F-R2 ambiguous with a note, F-R3 "found" with no quote (which must
+// read as not found) and the rest left out; for the RoPA entry, F-P2 found
+// with items and the rest not found.
+const standInExtract: PipelineStep = {
+  name: 'extract',
+  run: async (ctx) => ({
+    result: {
+      model: 'stand-in-model',
+      instructionsVersion: 'extract-test',
+      documents: ctx.documents.map((doc) => ({
+        documentId: doc.id,
+        kind: doc.kind,
+        extractedAt: '2026-11-30T08:00:00.000Z',
+        fields:
+          doc.kind === 'ROPA'
+            ? {
+                'F-P2': {
+                  state: 'found',
+                  value: `${EXTRACTED_SECRET} (RoPA)`,
+                  quote: `${EXTRACTED_SECRET} (RoPA).`,
+                  items: ['one', 'two'],
+                },
+                'F-P8': { state: 'not_found' },
+              }
+            : {
+                'F-R1': {
+                  state: 'found',
+                  value: EXTRACTED_SECRET,
+                  quote: `${EXTRACTED_SECRET}.`,
+                },
+                'F-R2': { state: 'ambiguous', note: AMBIGUOUS_NOTE },
+                'F-R3': { state: 'found', value: 'No quote', quote: '' },
+              },
+      })),
+    },
+  }),
+};
+
+// The requester's reduced report of findingsFor(results): the current
+// requester-visible checks in rule-set order, and nothing else of them.
+function expectedReduced(
+  outcome: 'APPROVED' | 'REJECTED',
+  results: Parameters<typeof findingsFor>[0] = {},
+) {
+  return {
+    outcome,
+    findings: findingsFor(results)
+      .filter((f) => f.requesterVisible)
+      .map(
+        ({
+          checkId,
+          checkName,
+          result,
+          citation,
+          ruleSetVersion,
+          explanation,
+        }) => ({
+          checkId,
+          checkName,
+          result,
+          citation,
+          ruleSetVersion,
+          explanation,
+        }),
+      ),
+  };
+}
 
 // The keys of the requester's detail, all of them (Sprint 2 spec §4,
 // Sprint 3 spec §2.7).
@@ -129,6 +268,15 @@ describe('Sprint 3 access and isolation (e2e, §12)', () => {
     });
   }
 
+  const correct = (id: string, cookie: string) =>
+    request(server())
+      .post(`/api/requests/${id}/corrections`)
+      .set('Cookie', cookie)
+      .attach('ropaDocument', ROPA_PDF, {
+        filename: 'ropa-corrected.pdf',
+        contentType: 'application/pdf',
+      });
+
   const decide = (id: string, cookie: string, body: object = {}) =>
     request(server())
       .post(`/api/review/requests/${id}/decision`)
@@ -172,13 +320,23 @@ describe('Sprint 3 access and isolation (e2e, §12)', () => {
     }
   }
 
+  // After an outcome the requester has its reduced report, and still none
+  // of the rest.
+  function expectOnlyTheReducedReport(...texts: string[]) {
+    for (const text of texts) {
+      for (const secret of ALWAYS_HIDDEN) {
+        expect(text).not.toContain(secret);
+      }
+    }
+  }
+
   // A request from A to B, the provider's response and its run, ended with
   // what the stand-in checks found.
   async function reviewed(
     findings: Parameters<typeof standInChecks>[0] = {},
     position = 'ENDORSED',
   ) {
-    useSteps(steps, standInChecks(findings));
+    useSteps(steps, secretChecks(findings));
     const req = await newRequest();
     await respond(req.id, { position }).expect(201);
     await pipeline.drain();
@@ -218,7 +376,7 @@ describe('Sprint 3 access and isolation (e2e, §12)', () => {
       const gate = gatedStep();
       useSteps(steps, [
         gate.step,
-        ...standInChecks({ 'FL-05': 'NOT_FOUND', 'CD-04': 'INCONSISTENT' }),
+        ...secretChecks({ 'FL-05': 'NOT_FOUND', 'CD-04': 'INCONSISTENT' }),
       ]);
       const req = await newRequest();
       await respond(req.id).expect(201);
@@ -301,18 +459,22 @@ describe('Sprint 3 access and isolation (e2e, §12)', () => {
   });
 
   describe('after an outcome', () => {
-    it('A sees the system’s approval, and nothing from the RoPA, the position or the report', async () => {
+    it('A sees the system’s approval with its reduced report, and nothing from the RoPA or the position', async () => {
       const req = await reviewed();
 
       const { detail, row, download } = await requesterView(req.id);
       expect(detail.body.status).toBe('APPROVED');
-      expect(Object.keys(detail.body).sort()).toEqual(REQUESTER_DETAIL_KEYS);
+      expect(Object.keys(detail.body).sort()).toEqual(
+        [...REQUESTER_DETAIL_KEYS, 'report'].sort(),
+      );
+      expect(detail.body.report).toEqual(expectedReduced('APPROVED'));
       expect(row).toMatchObject({ status: 'APPROVED' });
+      // The list carries no report, before or after an outcome.
       expectNothingForTheRequester(
-        detail.text,
         JSON.stringify(row),
         JSON.stringify(download?.body),
       );
+      expectOnlyTheReducedReport(detail.text);
     });
 
     it('A sees an officer’s decision on a flagged request, and never the justification or the reasons', async () => {
@@ -324,13 +486,83 @@ describe('Sprint 3 access and isolation (e2e, §12)', () => {
 
       const { detail, row } = await requesterView(req.id);
       expect(detail.body.status).toBe('REJECTED');
-      expect(Object.keys(detail.body).sort()).toEqual(REQUESTER_DETAIL_KEYS);
-      expectNothingForTheRequester(detail.text, JSON.stringify(row));
+      expect(Object.keys(detail.body).sort()).toEqual(
+        [...REQUESTER_DETAIL_KEYS, 'report'].sort(),
+      );
+      expect(detail.body.report).toEqual(
+        expectedReduced('REJECTED', {
+          'FL-05': 'NOT_FOUND',
+          'CD-04': 'INCONSISTENT',
+        }),
+      );
+      expectNothingForTheRequester(JSON.stringify(row));
+      expectOnlyTheReducedReport(detail.text);
     });
 
-    it.todo(
-      'A sees the reduced report: only checks on its own documents, their results and clauses, and the outcome (§9.1)',
-    );
+    it('A sees the reduced report: only checks on its own documents, their results and clauses, and the outcome (§9.1)', async () => {
+      // Flagged by the purpose comparison and the RoPA's retention period,
+      // as the demo's D2 is, and by an objection.
+      const req = await reviewed(
+        { 'PC-01': 'INCOMPATIBLE', 'FL-12': 'NOT_FOUND', 'FL-01': 'FAILED' },
+        'OBJECTED',
+      );
+      await decide(req.id, cookies.officer).expect(201);
+
+      const { detail } = await requesterView(req.id);
+      const report = detail.body.report as {
+        outcome: string;
+        findings: Record<string, unknown>[];
+      };
+      expect(report.outcome).toBe('REJECTED');
+      expect(report.findings.map((f) => f.checkId)).toEqual(
+        CHECKS.filter((c) => c.requesterVisible).map((c) => c.id),
+      );
+      for (const f of report.findings) {
+        expect(Object.keys(f).sort()).toEqual([
+          'checkId',
+          'checkName',
+          'citation',
+          'explanation',
+          'result',
+          'ruleSetVersion',
+        ]);
+      }
+      expect(report.findings[0]).toMatchObject({
+        checkId: 'FL-01',
+        result: 'FAILED',
+        citation: 'IR Art 21(1)',
+      });
+      expectOnlyTheReducedReport(detail.text);
+    });
+
+    it('A gets no report for a request decided without a pipeline run', async () => {
+      const req = await newRequest('Decided before Sprint 3');
+      await prisma.$transaction([
+        prisma.flagReason.create({
+          data: {
+            requestId: req.id,
+            source: 'PROVIDER_OBJECTION',
+            text: OBJECTION,
+          },
+        }),
+        prisma.dataSharingRequest.update({
+          where: { id: req.id },
+          data: { status: 'PROVIDER_RESPONDED' },
+        }),
+      ]);
+      await decide(req.id, cookies.officer).expect(201);
+
+      const { detail } = await requesterView(req.id);
+      expect(detail.body.status).toBe('REJECTED');
+      expect(Object.keys(detail.body).sort()).toEqual(REQUESTER_DETAIL_KEYS);
+      const provider = await get(`/requests/${req.id}`, cookies.b).expect(200);
+      expect(provider.body.report).toBeNull();
+      const officerCase = await get(
+        `/review/requests/${req.id}`,
+        cookies.officer,
+      ).expect(200);
+      expect(officerCase.body.report).toBeNull();
+    });
   });
 
   describe('B, the provider', () => {
@@ -353,8 +585,217 @@ describe('Sprint 3 access and isolation (e2e, §12)', () => {
       );
     });
 
-    it.todo('sees its full report, extracted fields and findings (§9.1, §9.2)');
-    it.todo('sees its own corrections (§10)');
+    it('sees its full report: every check, superseded findings, the evidence and the summary (§9.1)', async () => {
+      const req = await reviewed({
+        'PC-01': 'INCOMPATIBLE',
+        'FL-12': 'NOT_FOUND',
+      });
+
+      const detail = await get(`/requests/${req.id}`, cookies.b).expect(200);
+      const report = detail.body.report;
+      expect(report.outcome).toBe('FLAGGED');
+      expect(
+        report.findings.map((f: { checkId: string }) => f.checkId),
+      ).toEqual(CHECKS.map((c) => c.id));
+      expect(detail.text).toContain(ROPA_SECRET);
+      expect(detail.text).toContain(EVIDENCE_SECRET);
+      expect(report.summary).toBe(
+        'Not auto-cleared. 2 checks did not pass: FL-12 Retention period (not found); PC-01 Purpose compatibility (incompatible).',
+      );
+      // The officer gets the same report.
+      const officerCase = await get(
+        `/review/requests/${req.id}`,
+        cookies.officer,
+      ).expect(200);
+      const { generatedAt: _a, ...forProvider } = report;
+      const { generatedAt: _b, ...forOfficer } = officerCase.body.report;
+      void [_a, _b];
+      expect(forOfficer).toEqual(forProvider);
+    });
+
+    it('sees, once decided, the report stored with the decision, which nothing changes afterwards (§9.3)', async () => {
+      const req = await reviewed({ 'FL-12': 'NOT_FOUND' });
+      await decide(req.id, cookies.officer).expect(201);
+      const stored = await prisma.decision.findUniqueOrThrow({
+        where: { requestId: req.id },
+      });
+
+      // A finding written after the decision is not in the report served.
+      const run = await prisma.pipelineRun.findFirstOrThrow({
+        where: { requestId: req.id },
+      });
+      await prisma.finding.create({
+        data: {
+          requestId: req.id,
+          runId: run.id,
+          checkId: 'FL-01',
+          checkName: 'Request purpose',
+          result: 'FAILED',
+          citation: 'IR Art 21(1)',
+          ruleSetVersion: '9.9',
+          requesterVisible: true,
+          explanation: 'Written after the decision.',
+          evidence: [],
+        },
+      });
+
+      for (const [path, cookie] of [
+        [`/requests/${req.id}`, cookies.b],
+        [`/review/requests/${req.id}`, cookies.officer],
+      ] as const) {
+        const res = await get(path, cookie).expect(200);
+        expect(res.body.report).toEqual(stored.report);
+        expect(res.text).not.toContain('Written after the decision.');
+      }
+      const requester = await get(`/requests/${req.id}`, cookies.a).expect(200);
+      expect(requester.text).not.toContain('Written after the decision.');
+
+      for (const method of ['patch', 'put', 'delete'] as const) {
+        for (const [path, cookie] of [
+          [`/api/requests/${req.id}/report`, cookies.b],
+          [`/api/requests/${req.id}/report`, cookies.a],
+          [`/api/review/requests/${req.id}/report`, cookies.officer],
+          [`/api/review/requests/${req.id}/decision`, cookies.officer],
+        ] as const) {
+          await request(server())
+            [method](path)
+            .set('Cookie', cookie)
+            .send({ report: null })
+            .expect(404);
+        }
+      }
+      await expect(
+        prisma.decision.findUniqueOrThrow({ where: { requestId: req.id } }),
+      ).resolves.toEqual(stored);
+    });
+
+    it('sees its extracted fields, with the text each came from, and so does the officer; A never does (§9.2)', async () => {
+      useSteps(steps, [
+        standInExtract,
+        ...secretChecks({ 'FL-12': 'NOT_FOUND' }),
+      ]);
+      const req = await newRequest();
+      await respond(req.id).expect(201);
+      await pipeline.drain();
+
+      const provider = await get(`/requests/${req.id}`, cookies.b).expect(200);
+      const officerCase = await get(
+        `/review/requests/${req.id}`,
+        cookies.officer,
+      ).expect(200);
+      const extraction = provider.body.extraction;
+      expect(officerCase.body.extraction).toEqual(extraction);
+      expect(extraction).toMatchObject({
+        model: 'stand-in-model',
+        instructionsVersion: 'extract-test',
+      });
+      expect(extraction.documents.map((d: { kind: string }) => d.kind)).toEqual(
+        ['REQUEST_FORM', 'ROPA'],
+      );
+
+      const [form, ropa] = extraction.documents;
+      expect(form).toMatchObject({
+        documentName: expect.any(String),
+        extractedAt: '2026-11-30T08:00:00.000Z',
+      });
+      expect(form.fields.map((f: { fieldId: string }) => f.fieldId)).toEqual([
+        'F-R1',
+        'F-R2',
+        'F-R3',
+        'F-R4',
+        'F-R5',
+        'F-R6',
+      ]);
+      expect(form.fields[0]).toEqual({
+        fieldId: 'F-R1',
+        name: 'Request purpose',
+        state: 'found',
+        value: EXTRACTED_SECRET,
+        quote: `${EXTRACTED_SECRET}.`,
+      });
+      expect(form.fields[1]).toEqual({
+        fieldId: 'F-R2',
+        name: 'Request legal basis',
+        state: 'ambiguous',
+        note: AMBIGUOUS_NOTE,
+      });
+      // A value with no quote is never presented as found (§2.8).
+      expect(form.fields[2]).toEqual({
+        fieldId: 'F-R3',
+        name: 'Public interest and mandate',
+        state: 'not_found',
+      });
+      expect(form.fields[3]).toMatchObject({ state: 'not_found' });
+      expect(ropa.fields).toHaveLength(8);
+      expect(ropa.fields[1]).toMatchObject({
+        fieldId: 'F-P2',
+        state: 'found',
+        items: ['one', 'two'],
+      });
+
+      // The requester gets none of it, before or after the outcome.
+      const before = await requesterView(req.id);
+      expect(before.detail.body).not.toHaveProperty('extraction');
+      expectNothingForTheRequester(before.detail.text);
+      await decide(req.id, cookies.officer).expect(201);
+      const after = await requesterView(req.id);
+      expect(after.detail.body).not.toHaveProperty('extraction');
+      expectOnlyTheReducedReport(after.detail.text, JSON.stringify(after.row));
+    });
+
+    it('sees no extracted fields for a request with no pipeline run, and the officer neither', async () => {
+      const req = await newRequest('No run');
+      await prisma.dataSharingRequest.update({
+        where: { id: req.id },
+        data: { status: 'PROVIDER_RESPONDED' },
+      });
+      await prisma.flagReason.create({
+        data: {
+          requestId: req.id,
+          source: 'PROVIDER_OBJECTION',
+          text: OBJECTION,
+        },
+      });
+
+      const provider = await get(`/requests/${req.id}`, cookies.b).expect(200);
+      expect(provider.body.extraction).toBeNull();
+      const officerCase = await get(
+        `/review/requests/${req.id}`,
+        cookies.officer,
+      ).expect(200);
+      expect(officerCase.body.extraction).toBeNull();
+    });
+    it('sees its own corrections, and opens them; A sees nothing of them (§10)', async () => {
+      const req = await reviewed({ 'FL-12': 'NOT_FOUND' });
+      const before = await requesterView(req.id);
+      await correct(req.id, cookies.b).expect(201);
+      await pipeline.drain();
+
+      const detail = await get(`/requests/${req.id}`, cookies.b).expect(200);
+      const corrections = detail.body.providerResponse.corrections as {
+        createdAt: string;
+        document: { id: string; originalName: string };
+      }[];
+      expect(corrections).toHaveLength(1);
+      expect(corrections[0].document.originalName).toBe('ropa-corrected.pdf');
+      await get(
+        `/requests/${req.id}/documents/${corrections[0].document.id}`,
+        cookies.b,
+      ).expect(200);
+
+      const after = await requesterView(req.id);
+      expect(after.detail.body).toEqual(before.detail.body);
+      expect(after.row).toEqual(before.row);
+      await get(
+        `/requests/${req.id}/documents/${corrections[0].document.id}`,
+        cookies.a,
+      ).expect(404);
+      expectNothingForTheRequester(
+        after.detail.text,
+        JSON.stringify(after.row),
+      );
+      expect(after.detail.text).not.toContain('ropa-corrected.pdf');
+    });
   });
 
   describe('C, another entity', () => {
@@ -510,9 +951,23 @@ describe('Sprint 3 access and isolation (e2e, §12)', () => {
       await pipeline.drain();
     });
 
-    it.todo(
-      'A cannot submit a correction; C and the officer get "not found" (§10)',
-    );
+    it('cannot let anyone but the provider correct: A is refused, C and the officer get "not found" (§10)', async () => {
+      const req = await reviewed({ 'FL-12': 'NOT_FOUND' });
+
+      const byA = await correct(req.id, cookies.a).expect(403);
+      expect(byA.body).toEqual({ message: PROVIDER_ONLY_CORRECTION });
+      const byC = await correct(req.id, cookies.c).expect(404);
+      expect(byC.body).toEqual({ message: REQUEST_NOT_FOUND });
+      const unknown = await correct(UNKNOWN_ID, cookies.c).expect(404);
+      expect(unknown.body).toEqual(byC.body);
+      await correct(req.id, cookies.officer).expect(404);
+      await expect(
+        prisma.correction.count({ where: { requestId: req.id } }),
+      ).resolves.toBe(0);
+      await expect(
+        prisma.pipelineRun.count({ where: { requestId: req.id } }),
+      ).resolves.toBe(1);
+    });
   });
 
   it('never records a rejection by the system', async () => {

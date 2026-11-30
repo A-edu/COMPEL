@@ -7,7 +7,8 @@ import { surface } from "./surface";
 
 // A system decision (Sprint 3 spec §2.6, §3.5) is always an approval, has no
 // officer and no justification: the check report stored with it takes the
-// justification's place. TODO(§9.1, §9.2): show `report` here.
+// justification's place. The case view shows that stored report in the
+// dossier (§9.1, §9.3).
 export interface DecisionRecordData {
   outcome: "APPROVED" | "REJECTED";
   madeBy: "OFFICER" | "SYSTEM";
@@ -63,6 +64,9 @@ export function DecisionRecord({
         )}
         {basedOn.length > 0 && (
           <Row label="Based on">{basedOn.join(", ")}</Row>
+        )}
+        {decision.report != null && (
+          <Row label="Report">Stored with this decision</Row>
         )}
       </dl>
       {decision.justification !== null ? (

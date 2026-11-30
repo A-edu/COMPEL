@@ -5,6 +5,8 @@ import type {
   RequestStatus,
 } from '@prisma/client';
 import type { CheckReport } from '../pipeline/check-report.js';
+import { extractionOf, type ExtractionView } from './request-extraction.js';
+import { fullReportOf } from './request-report.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   STORAGE_SERVICE,
@@ -13,6 +15,7 @@ import {
 import { isFlagged } from './flag-reasons.js';
 import {
   DOCUMENT_NOT_FOUND,
+  loadProviderResponse,
   SHARED_KINDS,
   type DocumentDownload,
   type ProviderResponseView,
@@ -63,6 +66,13 @@ export interface ReviewCase {
   flagReasons: FlagReasonView[];
   // Null until an officer decides.
   decision: DecisionView | null;
+  // The full check report (Sprint 3 spec §3.6, §9.1): the one stored with
+  // the decision once decided, otherwise as it stands. Null for a request
+  // with no pipeline run, so a case from before Sprint 3 is unchanged.
+  report: CheckReport | null;
+  // The latest run's extracted fields, per document, with the text each
+  // came from (§9.2). Null for a request with no pipeline run.
+  extraction: ExtractionView | null;
 }
 
 // Officers get the slug for the entity tags; party routes never do.
@@ -99,14 +109,6 @@ export class ReviewCaseService {
           orderBy: [{ kind: 'asc' }, { createdAt: 'asc' }],
           select: { ...documentSelect, kind: true },
         },
-        providerResponse: {
-          select: {
-            position: true,
-            objectionReason: true,
-            createdAt: true,
-            ropaDocument: { select: documentSelect },
-          },
-        },
         flagReasons: {
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
           select: {
@@ -131,8 +133,16 @@ export class ReviewCaseService {
     });
     const { decision } = request;
     const active = request.flagReasons.filter((r) => r.supersededAt === null);
+    const report = await fullReportOf(this.prisma, request.id, decision);
+    const [extraction, providerResponse] = await Promise.all([
+      extractionOf(this.prisma, request.id),
+      loadProviderResponse(this.prisma, request.id),
+    ]);
     return {
       ...request,
+      providerResponse,
+      report,
+      extraction,
       decision: decision && {
         ...decision,
         report: decision.report as unknown as CheckReport | null,
