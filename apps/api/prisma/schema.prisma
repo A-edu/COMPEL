@@ -40,6 +40,7 @@ model User {
   uploadedDocuments Document[]
   providerResponses ProviderResponse[]
   decisions         Decision[]
+  corrections       Correction[]
 }
 
 model OtpChallenge {
@@ -113,6 +114,7 @@ model DataSharingRequest {
   decision         Decision?
   pipelineRuns     PipelineRun[]
   findings         Finding[]
+  corrections      Correction[]
 }
 
 enum DocumentKind {
@@ -135,6 +137,7 @@ model Document {
   createdAt    DateTime           @default(now())
 
   providerResponse ProviderResponse?
+  correction       Correction?
 }
 
 enum Position {
@@ -238,6 +241,10 @@ model PipelineRun {
   // Step name -> model used, snapshotted when the run is created.
   models         Json
   ruleSetVersion String
+  // The rule-set checks this run performs; empty means every check. A
+  // correction's run lists only the checks that depend on the RoPA entry,
+  // and the request's other findings stand (Sprint 3 spec §10).
+  onlyChecks     String[]           @default([])
   // Index into the ordered step list of the step to run next.
   nextStep       Int                @default(0)
   // Results saved by each step, keyed by step name, so any instance can
@@ -253,6 +260,24 @@ model PipelineRun {
 
   @@index([requestId])
   @@index([state])
+}
+
+// A corrected RoPA entry the provider submitted on a flagged request with no
+// decision (Sprint 3 spec §10, US-21). Its document is a ROPA document like
+// the original. The original (ProviderResponse.ropaDocument) and every
+// earlier correction stay on the request; the latest is the one a pipeline
+// run reads. The provider's position never changes.
+model Correction {
+  id            String             @id @default(cuid())
+  requestId     String
+  request       DataSharingRequest @relation(fields: [requestId], references: [id])
+  documentId    String             @unique
+  document      Document           @relation(fields: [documentId], references: [id])
+  submittedById String
+  submittedBy   User               @relation(fields: [submittedById], references: [id])
+  createdAt     DateTime           @default(now())
+
+  @@index([requestId])
 }
 
 // A finding's result (Sprint 3 spec §3.2), as the check allows (§7).
