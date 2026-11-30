@@ -23,6 +23,17 @@ export interface ProviderResponse {
   position: Position;
   objectionReason: string | null;
   createdAt: string;
+  // Every corrected RoPA entry, oldest first (Sprint 3 spec §10).
+  // `ropaDocument` stays the original.
+  corrections: {
+    createdAt: string;
+    document: {
+      id: string;
+      originalName: string;
+      sizeBytes: number;
+      createdAt: string;
+    };
+  }[];
 }
 
 export interface RequestDetail {

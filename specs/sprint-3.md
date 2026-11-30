@@ -25,8 +25,8 @@ What Sprint 3 must achieve, and why. Standing rules (access rules, auth invarian
 - [x] §9.1 Check report
 - [x] §9.2 Case view: extracted fields and findings
 - [x] §9.3 Stored check reports
-- [ ] §10 Correction on a flagged request
-- [ ] §12 Access and isolation tests
+- [x] §10 Correction on a flagged request
+- [x] §12 Access and isolation tests
 
 §11 Notifications is deferred: it is built with Sprint 2 §9 and §10, after Sprint 3.
 
@@ -408,6 +408,8 @@ Run on the **published app**. Log in just before presenting, so the 15-minute id
 | 2026-11-21 | §6 | Extraction instructions `extract-2`: a field is stated only by a statement about that field (its own label, or a sentence whose subject it is), never by the title or a passing mention in another field. Fixes the over-reading found in the evaluation: C01's cover letter reported data categories from its title, and C07's recipients came from page 1's purpose text instead of being ambiguous. In three runs of C01, C03 and C07 on rule set 1.1, every field and check matched and C01 was approved by the system. |
 | 2026-11-21 | §13 | The demo uses new demo documents in `docs/demo/sprint-3/` instead of the labelled dataset: no dataset case has `moh` as the requester, and documents naming other parties fail CD-01. D1 (clean, auto-cleared), D2 (incompatible purpose, with a RoPA entry missing its retention period) and D3 (D2's corrected RoPA entry: retention fixed, purpose still incompatible), all `moh` → `gosi`. `EVAL_DATASET` lets `npm run eval` score them. |
 | 2026-11-30 | §3.1, §15 | Open questions 3–5 resolved. (3) No separate design reference: §9 and §10 follow the existing case view and the design system. (4) During a re-run after a correction the requester keeps seeing "Under review"; nothing reveals that a correction happened. (5) No limit on corrections: the provider can correct whenever the request is flagged and has no officer decision, never while a re-run is in progress, and every version is kept. |
+| 2026-11-30 | §9.1, §9.2 | Report views and case view built. The officer and the provider get the full report (the one stored with the decision once decided) and the latest run's extracted fields; the requester gets, only once there is an outcome, a reduced report built from the stored one by listing what may go in: the current findings of checks a stored finding and the current rule set both mark requester-visible, with result, clause and explanation. On the parties' screens an approval of a request that went through the pipeline is no longer attributed to an officer, since it may be the system's. |
+| 2026-11-30 | §10, §12 | Corrections built (`POST /requests/:id/corrections`, table `Correction`, `PipelineRun.onlyChecks`). The RoPA-dependent checks are those with `requesterVisible: false`: FL-06–FL-12, CD-01, CD-04 and PC-01. A correction's run starts with the latest completed run's extractions of the requester's documents and re-runs only those checks; when there is nothing whole to reuse (e.g. the earlier run failed) it runs every check. Runs read only the latest RoPA entry; every earlier one stays on record. A request flagged before Sprint 3, with no pipeline run, cannot be corrected (§2.16). The correction and an officer's decision claim the request with the same condition, so exactly one takes effect; the officer is told the provider corrected first. The requester's status and Updated date never move for a correction (§15 question 4). |
 
 ## §15 Open questions
 

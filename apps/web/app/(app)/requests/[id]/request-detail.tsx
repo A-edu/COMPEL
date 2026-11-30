@@ -21,6 +21,7 @@ import { Card } from "@/components/ui/card";
 import type { CheckReport, ReducedReport } from "@/lib/report";
 import { partyVariant } from "@/lib/status";
 import { cn } from "@/lib/utils";
+import { CorrectionForm } from "./correction-form";
 import { ResponseForm } from "./response-form";
 import { ResponseSummary } from "./response-summary";
 import type { RequestDetail } from "./types";
@@ -72,7 +73,11 @@ export function RequestDetailView({
       <CaseLayout
         aside={
           isProvider ? (
-            <ProviderPanel request={request} onResponded={onResponded} />
+            <ProviderPanel
+              request={request}
+              hadRun={hadRun}
+              onResponded={onResponded}
+            />
           ) : (
             <Outcome status={request.status} hadRun={hadRun} />
           )
@@ -185,6 +190,13 @@ function providerRecord(
       time: request.providerResponse.createdAt,
       tone: "approved",
     });
+    for (const [index, c] of request.providerResponse.corrections.entries()) {
+      events.push({
+        key: `correction-${index}`,
+        title: "You corrected the RoPA entry",
+        time: c.createdAt,
+      });
+    }
   }
   if (request.flagged) {
     events.push({ key: "review", title: "Sent for review", tone: "pending" });
@@ -198,9 +210,13 @@ function providerRecord(
 // response read-only, beneath the review strip while it is under review.
 function ProviderPanel({
   request,
+  hadRun,
   onResponded,
 }: {
   request: RequestDetail;
+  // The request went through the pipeline, so its RoPA entry can be
+  // corrected while it is under review (§10).
+  hadRun: boolean;
   onResponded: () => void;
 }) {
   if (
@@ -211,8 +227,24 @@ function ProviderPanel({
   }
   if (!request.providerResponse) return null;
 
+  const canCorrect = Boolean(request.flagged) && hadRun;
+  const rerunning =
+    request.status === "UNDER_AUTOMATED_REVIEW" &&
+    request.providerResponse.corrections.length > 0;
+
   return (
     <>
+      {rerunning && (
+        <Card className={cn(surface, "gap-1 px-5 py-4")}>
+          <p className="flex items-center gap-2 text-sm font-medium">
+            <StatusGlyph variant="automatedReview" />
+            Your correction is being checked.
+          </p>
+          <p className="pl-[21px] text-[13px] text-muted-foreground">
+            The checks that depend on the RoPA entry are running again.
+          </p>
+        </Card>
+      )}
       {request.flagged && (
         <Card className={cn(surface, "gap-1 px-5 py-4")}>
           <p className="flex items-center gap-2 text-sm font-medium">
@@ -222,7 +254,9 @@ function ProviderPanel({
           {/* TODO(§10): lead with "You'll be emailed the outcome at your data
               office address." once the outcome emails exist. */}
           <p className="pl-[21px] text-[13px] text-muted-foreground">
-            Nothing else is needed from you.
+            {canCorrect
+              ? "Nothing else is needed from you, unless your RoPA entry needs correcting."
+              : "Nothing else is needed from you."}
           </p>
         </Card>
       )}
@@ -233,6 +267,9 @@ function ProviderPanel({
           response={request.providerResponse}
         />
       </Card>
+      {canCorrect && (
+        <CorrectionForm requestId={request.id} onSubmitted={onResponded} />
+      )}
     </>
   );
 }

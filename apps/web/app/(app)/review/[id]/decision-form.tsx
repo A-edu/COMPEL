@@ -286,10 +286,13 @@ export function DecisionForm({
 export function AlreadyDecided({
   decidedAt,
   justification,
+  bySystem = false,
   onDismiss,
 }: {
   decidedAt: string;
   justification: string;
+  // The system approved it first, after a correction's re-run (§10).
+  bySystem?: boolean;
   onDismiss: () => void;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -307,7 +310,9 @@ export function AlreadyDecided({
           Already decided
         </h2>
         <p className="text-sm text-muted-foreground">
-          Another officer recorded a decision on this request at{" "}
+          {bySystem
+            ? "The system approved this request at "
+            : "Another officer recorded a decision on this request at "}
           <time dateTime={decidedAt} className="tabular-nums">
             {formatDateTime(decidedAt)}
           </time>
@@ -325,6 +330,52 @@ export function AlreadyDecided({
       <div className="flex justify-end border-t border-hairline pt-4">
         <Button type="button" variant="outline" onClick={onDismiss}>
           See the recorded decision
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+// The provider corrected its RoPA entry while the officer was deciding
+// (Sprint 3 spec §10): the correction took effect and the decision did not.
+// The officer's justification is kept on screen until they dismiss it.
+export function CorrectedFirst({
+  justification,
+  onDismiss,
+}: {
+  justification: string;
+  onDismiss: () => void;
+}) {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => headingRef.current?.focus(), []);
+
+  return (
+    <Card className={PANEL} role="alert">
+      <div className="flex flex-col gap-1.5">
+        <h2
+          ref={headingRef}
+          tabIndex={-1}
+          className={cn(TITLE, "flex items-center gap-2 outline-none")}
+        >
+          <span aria-hidden className="size-2 rounded-full bg-status-alert" />
+          Corrected by the provider
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          The provider corrected its RoPA entry, so the checks that depend on
+          it are running again. Your decision was not saved.
+        </p>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <p className="text-xs font-medium text-muted-foreground">
+          Your justification
+        </p>
+        <p className="rounded-lg bg-sunken px-4 py-3 text-[15px] leading-6 break-words whitespace-pre-line text-ink-2">
+          {justification}
+        </p>
+      </div>
+      <div className="flex justify-end border-t border-hairline pt-4">
+        <Button type="button" variant="outline" onClick={onDismiss}>
+          Dismiss
         </Button>
       </div>
     </Card>

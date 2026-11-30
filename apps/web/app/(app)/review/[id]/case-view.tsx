@@ -20,7 +20,8 @@ import { Card } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/format";
 import { officerVariant } from "@/lib/status";
 import { cn } from "@/lib/utils";
-import { AlreadyDecided, DecisionForm } from "./decision-form";
+import { RopaEntries } from "@/components/app/ropa-entries";
+import { AlreadyDecided, CorrectedFirst, DecisionForm } from "./decision-form";
 import type { ReviewCase } from "./types";
 
 const DOCUMENTS_PATH = "/api/review/requests";
@@ -57,11 +58,21 @@ export function CaseView({
       <AlreadyDecided
         decidedAt={decision.createdAt}
         justification={conflict}
+        bySystem={decision.madeBy === "SYSTEM"}
         onDismiss={() => setConflict(null)}
       />
     );
   } else if (decision) {
     aside = <DecisionRecord decision={decision} basedOn={basedOn} />;
+  } else if (conflict !== null) {
+    // Refused with no decision recorded: the provider's correction took
+    // effect first (§10).
+    aside = (
+      <CorrectedFirst
+        justification={conflict}
+        onDismiss={() => setConflict(null)}
+      />
+    );
   } else if (request.flagged) {
     aside = (
       <DecisionForm
@@ -75,7 +86,7 @@ export function CaseView({
       />
     );
   } else {
-    aside = <NothingToDecide providerName={request.providingEntity.name} />;
+    aside = <NothingToDecide request={request} />;
   }
 
   return (
@@ -160,9 +171,9 @@ function Dossier({ request }: { request: ReviewCase }) {
                 RoPA entry
               </dt>
               <dd>
-                <FileRow
+                <RopaEntries
                   requestId={request.id}
-                  document={response.ropaDocument}
+                  response={response}
                   basePath={DOCUMENTS_PATH}
                 />
               </dd>
@@ -242,6 +253,14 @@ function recordOf(request: ReviewCase): RecordEvent[] {
       time: request.providerResponse.createdAt,
       tone: "approved",
     });
+    for (const [index, c] of request.providerResponse.corrections.entries()) {
+      events.push({
+        key: `correction-${index}`,
+        title: "RoPA entry corrected",
+        detail: c.document.originalName,
+        time: c.createdAt,
+      });
+    }
   }
   for (const reason of request.flagReasons) {
     events.push({
@@ -273,20 +292,42 @@ function recordOf(request: ReviewCase): RecordEvent[] {
   );
 }
 
-// A pending request: nothing to decide yet.
-function NothingToDecide({ providerName }: { providerName: string }) {
+// Nothing to decide yet: the provider hasn't responded, or the automated
+// review is running, the first time or again after a correction (Sprint 3
+// spec §3.1, §10). An officer can never decide a request mid-run.
+function NothingToDecide({ request }: { request: ReviewCase }) {
+  const running = request.status === "UNDER_AUTOMATED_REVIEW";
+  const corrected = (request.providerResponse?.corrections.length ?? 0) > 0;
   return (
     <Card className={cn(surface, "gap-3 px-6 py-5")}>
       <h2 className="text-[17px] leading-6 font-semibold tracking-[-0.01em]">
         Decision
       </h2>
-      <p className="text-sm">
-        The provider hasn&apos;t responded, so there is nothing to decide yet.
-      </p>
-      <p className="text-sm text-muted-foreground">
-        If {providerName} objects, this request moves to Flagged and a decision
-        becomes possible here. If it endorses, the request leaves the queue.
-      </p>
+      {running ? (
+        <>
+          <p className="text-sm">
+            {corrected
+              ? "The provider corrected its RoPA entry. The checks that depend on it are running again, so there is nothing to decide yet."
+              : "The automated review is running, so there is nothing to decide yet."}
+          </p>
+          <p className="text-sm text-muted-foreground">
+            If it flags the request, a decision becomes possible here. If every
+            check passes and the provider endorsed it, the system approves it.
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="text-sm">
+            The provider hasn&apos;t responded, so there is nothing to decide
+            yet.
+          </p>
+          <p className="text-sm text-muted-foreground">
+            Once {request.providingEntity.name} responds, the automated review
+            checks the request. If it flags it, a decision becomes possible
+            here.
+          </p>
+        </>
+      )}
     </Card>
   );
 }

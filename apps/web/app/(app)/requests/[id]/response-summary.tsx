@@ -1,4 +1,4 @@
-import { FileRow } from "@/components/app/file-row";
+import { RopaEntries } from "@/components/app/ropa-entries";
 import type { Position, ProviderResponse } from "./types";
 
 const POSITION_LABEL: Record<Position, string> = {
@@ -7,8 +7,9 @@ const POSITION_LABEL: Record<Position, string> = {
 };
 
 // The provider's own response, read-only (§2.7): Position, the reason in full
-// and the RoPA entry (docs/design/sprint-2.md -> Provider: request under
-// review). Shown to the provider only.
+// and the RoPA entry, with any corrections of it (Sprint 3 spec §10)
+// (docs/design/sprint-2.md -> Provider: request under review). Shown to the
+// provider only.
 export function ResponseSummary({
   requestId,
   response,
@@ -35,7 +36,7 @@ export function ResponseSummary({
           RoPA entry
         </dt>
         <dd>
-          <FileRow requestId={requestId} document={response.ropaDocument} />
+          <RopaEntries requestId={requestId} response={response} />
         </dd>
       </div>
     </dl>
