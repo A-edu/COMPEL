@@ -10,6 +10,7 @@ import {
 } from '../storage/storage.interface.js';
 import { ACTIVE_REASON, DECIDED, isFlagged } from './flag-reasons.js';
 import { RequestScope, type RequestRole } from './request-scope.js';
+import { extractionOf, type ExtractionView } from './request-extraction.js';
 import { fullReportOf, reducedReportOf } from './request-report.js';
 
 export const DOCUMENT_NOT_FOUND = 'Document not found.';
@@ -48,6 +49,9 @@ export interface ProviderResponseView {
 // full report or null when the request has had no pipeline run; for the
 // requester, present only once the request has an outcome and had a run,
 // and then only the reduced report.
+//
+// `extraction` (§9.2, §12): the provider's only, always present, null when
+// the request has had no pipeline run. The requester never has the key.
 export interface RequestDetail {
   id: string;
   reference: string;
@@ -62,6 +66,7 @@ export interface RequestDetail {
   flagged?: true;
   underReview?: true;
   report?: CheckReport | ReducedReport | null;
+  extraction?: ExtractionView | null;
 }
 
 export interface DocumentDownload {
@@ -132,6 +137,7 @@ export class RequestDetailService {
         request.id,
         await this.decisionOf(request.id),
       );
+      detail.extraction = await extractionOf(this.prisma, request.id);
     } else {
       if (
         await requesterSeesUnderReview(this.prisma, request.id, request.status)

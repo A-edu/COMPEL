@@ -23,7 +23,7 @@ What Sprint 3 must achieve, and why. Standing rules (access rules, auth invarian
 - [x] §7.3 Purpose compatibility
 - [ ] §8 Auto-clear or flag
 - [x] §9.1 Check report
-- [ ] §9.2 Case view: extracted fields and findings
+- [x] §9.2 Case view: extracted fields and findings
 - [x] §9.3 Stored check reports
 - [ ] §10 Correction on a flagged request
 - [ ] §12 Access and isolation tests

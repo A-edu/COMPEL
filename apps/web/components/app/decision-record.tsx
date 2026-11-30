@@ -62,7 +62,9 @@ export function DecisionRecord({
         ) : (
           <Row label="Decided by">The system, under the outcome rule</Row>
         )}
-        {basedOn.length > 0 && <Row label="Based on">{basedOn.join(", ")}</Row>}
+        {basedOn.length > 0 && (
+          <Row label="Based on">{basedOn.join(", ")}</Row>
+        )}
         {decision.report != null && (
           <Row label="Report">Stored with this decision</Row>
         )}

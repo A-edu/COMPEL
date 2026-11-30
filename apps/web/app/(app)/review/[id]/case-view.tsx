@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { CaseHeader } from "@/components/app/case-header";
 import { CheckReportSection } from "@/components/app/check-report";
+import { ExtractedFieldsSection } from "@/components/app/extracted-fields";
+import { PurposeComparisonSection } from "@/components/app/purpose-comparison";
 import { CaseLayout } from "@/components/app/case-layout";
 import { DecisionRecord } from "@/components/app/decision-record";
 import { DossierSection } from "@/components/app/dossier-section";
@@ -135,7 +137,13 @@ function Dossier({ request }: { request: ReviewCase }) {
         </DossierSection>
       )}
 
+      {/* Only for a request that went through the pipeline: a case from
+          before Sprint 3 looks as it did (§9.2). */}
+      {request.report && <PurposeComparisonSection report={request.report} />}
       {request.report && <CheckReportSection report={request.report} />}
+      {request.extraction && (
+        <ExtractedFieldsSection extraction={request.extraction} />
+      )}
 
       {/* The objection text is already a flag reason, so it isn't repeated. */}
       <DossierSection title="Provider's response">

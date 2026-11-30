@@ -6,6 +6,8 @@ import {
   ReducedReportSection,
 } from "@/components/app/check-report";
 import { DossierSection } from "@/components/app/dossier-section";
+import { ExtractedFieldsSection } from "@/components/app/extracted-fields";
+import { PurposeComparisonSection } from "@/components/app/purpose-comparison";
 import { EntityPair } from "@/components/app/entity-pair";
 import { FileRow } from "@/components/app/file-row";
 import {
@@ -51,6 +53,7 @@ export function RequestDetailView({
   // An approval of a request that went through the pipeline may be the
   // system's or an officer's; the parties are not told which (§3.1).
   const hadRun = request.report != null;
+  const extraction = isProvider ? (request.extraction ?? null) : null;
 
   return (
     <div className="flex flex-col gap-8">
@@ -96,7 +99,9 @@ export function RequestDetailView({
               ))}
             </ul>
           </DossierSection>
+          {fullReport && <PurposeComparisonSection report={fullReport} />}
           {fullReport && <CheckReportSection report={fullReport} />}
+          {extraction && <ExtractedFieldsSection extraction={extraction} />}
           {reducedReport && <ReducedReportSection report={reducedReport} />}
           <DossierSection title="Record">
             <RecordTimeline

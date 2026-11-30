@@ -151,7 +151,7 @@ function FindingList({
 
 // The result with its glyph: green for passing, red for anything that
 // needs an officer. A superseded result is shown without colour.
-function ResultLabel({
+export function ResultLabel({
   result,
   muted,
 }: {

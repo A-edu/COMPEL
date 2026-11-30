@@ -5,7 +5,7 @@ import type {
 import type { DecisionRecordData } from "@/components/app/decision-record";
 import type { FlagReasonItem } from "@/components/app/flag-reason";
 import type { RequestStatus } from "@/components/app/status-badge";
-import type { CheckReport } from "@/lib/report";
+import type { CheckReport, Extraction } from "@/lib/report";
 
 // GET /api/review/requests/:id (Sprint 2 spec §7). Dates arrive as ISO strings.
 
@@ -37,4 +37,7 @@ export interface ReviewCase {
   // The full check report: the one stored with the decision once decided.
   // Null for a request with no pipeline run (Sprint 3 spec §9.1).
   report: CheckReport | null;
+  // The latest run's extracted fields per document (§9.2). Null for a
+  // request with no pipeline run.
+  extraction: Extraction | null;
 }

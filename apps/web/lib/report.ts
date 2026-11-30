@@ -85,3 +85,27 @@ export const RESULT_LABEL: Record<FindingResult, string> = {
 export function passes(result: FindingResult): boolean {
   return result === "PASSED" || result === "COMPATIBLE";
 }
+
+// The extracted fields of the latest run, per document (Sprint 3 spec §3.3,
+// §9.2; apps/api/src/requests/request-extraction.ts). Officer and provider
+// only.
+export type ExtractedField = { fieldId: string; name: string } & (
+  | { state: "found"; value: string; quote: string; items?: string[] }
+  | { state: "not_found" }
+  | { state: "ambiguous"; note: string | null }
+);
+
+export interface DocumentExtraction {
+  documentId: string;
+  documentName: string;
+  kind: DocumentKind;
+  extractedAt: string | null;
+  fields: ExtractedField[];
+}
+
+export interface Extraction {
+  runId: string;
+  model: string;
+  instructionsVersion: string;
+  documents: DocumentExtraction[];
+}

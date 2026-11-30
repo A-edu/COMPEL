@@ -5,6 +5,7 @@ import type {
   RequestStatus,
 } from '@prisma/client';
 import type { CheckReport } from '../pipeline/check-report.js';
+import { extractionOf, type ExtractionView } from './request-extraction.js';
 import { fullReportOf } from './request-report.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
@@ -68,6 +69,9 @@ export interface ReviewCase {
   // the decision once decided, otherwise as it stands. Null for a request
   // with no pipeline run, so a case from before Sprint 3 is unchanged.
   report: CheckReport | null;
+  // The latest run's extracted fields, per document, with the text each
+  // came from (§9.2). Null for a request with no pipeline run.
+  extraction: ExtractionView | null;
 }
 
 // Officers get the slug for the entity tags; party routes never do.
@@ -137,9 +141,11 @@ export class ReviewCaseService {
     const { decision } = request;
     const active = request.flagReasons.filter((r) => r.supersededAt === null);
     const report = await fullReportOf(this.prisma, request.id, decision);
+    const extraction = await extractionOf(this.prisma, request.id);
     return {
       ...request,
       report,
+      extraction,
       decision: decision && {
         ...decision,
         report: decision.report as unknown as CheckReport | null,

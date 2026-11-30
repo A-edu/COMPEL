@@ -25,8 +25,8 @@ import { findingsFor, standInChecks, useSteps } from './pipeline-helpers.js';
 // request from A to B, and a compliance officer. Stand-in checks stand where
 // extraction (§6) and the purpose check (§7.3) will be.
 //
-// Rows of §12 that need §9.2 (the extracted fields) or §10 (corrections)
-// are listed as todo until those are built.
+// Rows of §12 that need §10 (corrections) are listed as todo until it is
+// built.
 
 const ROPA_PDF = buildPlaceholderPdf(['SYNTHETIC — DEMO DATA', 'RoPA entry']);
 const OBJECTION = 'Objection text only the provider and officers may read.';
@@ -37,6 +37,9 @@ const UNKNOWN_ID = 'c000000000000000000000000';
 // finding's evidence (secretChecks()).
 const ROPA_SECRET = 'Quoted from the RoPA entry';
 const EVIDENCE_SECRET = 'Quoted as evidence';
+// Text the stand-in extraction reads from the documents (standInExtract()).
+const EXTRACTED_SECRET = 'Read from a document by the extraction';
+const AMBIGUOUS_NOTE = 'Part of the document has no text layer.';
 
 // The checks that involve the RoPA entry, which the requester never sees
 // (§3.6), and their names.
@@ -52,6 +55,10 @@ const ALWAYS_HIDDEN = [
   'Collection purpose',
   ROPA_SECRET,
   EVIDENCE_SECRET,
+  EXTRACTED_SECRET,
+  AMBIGUOUS_NOTE,
+  'extraction',
+  'instructionsVersion',
   'evidence',
   'superseded',
   'summary',
@@ -117,6 +124,45 @@ function secretChecks(
     },
   ];
 }
+
+// A stand-in extraction step (§3.3): for every requester document, F-R1
+// found, F-R2 ambiguous with a note, F-R3 "found" with no quote (which must
+// read as not found) and the rest left out; for the RoPA entry, F-P2 found
+// with items and the rest not found.
+const standInExtract: PipelineStep = {
+  name: 'extract',
+  run: async (ctx) => ({
+    result: {
+      model: 'stand-in-model',
+      instructionsVersion: 'extract-test',
+      documents: ctx.documents.map((doc) => ({
+        documentId: doc.id,
+        kind: doc.kind,
+        extractedAt: '2026-11-30T08:00:00.000Z',
+        fields:
+          doc.kind === 'ROPA'
+            ? {
+                'F-P2': {
+                  state: 'found',
+                  value: `${EXTRACTED_SECRET} (RoPA)`,
+                  quote: `${EXTRACTED_SECRET} (RoPA).`,
+                  items: ['one', 'two'],
+                },
+                'F-P8': { state: 'not_found' },
+              }
+            : {
+                'F-R1': {
+                  state: 'found',
+                  value: EXTRACTED_SECRET,
+                  quote: `${EXTRACTED_SECRET}.`,
+                },
+                'F-R2': { state: 'ambiguous', note: AMBIGUOUS_NOTE },
+                'F-R3': { state: 'found', value: 'No quote', quote: '' },
+              },
+      })),
+    },
+  }),
+};
 
 // The requester's reduced report of findingsFor(results): the current
 // requester-visible checks in rule-set order, and nothing else of them.
@@ -613,7 +659,102 @@ describe('Sprint 3 access and isolation (e2e, §12)', () => {
       ).resolves.toEqual(stored);
     });
 
-    it.todo('sees its extracted fields (§9.2)');
+    it('sees its extracted fields, with the text each came from, and so does the officer; A never does (§9.2)', async () => {
+      useSteps(steps, [
+        standInExtract,
+        ...secretChecks({ 'FL-12': 'NOT_FOUND' }),
+      ]);
+      const req = await newRequest();
+      await respond(req.id).expect(201);
+      await pipeline.drain();
+
+      const provider = await get(`/requests/${req.id}`, cookies.b).expect(200);
+      const officerCase = await get(
+        `/review/requests/${req.id}`,
+        cookies.officer,
+      ).expect(200);
+      const extraction = provider.body.extraction;
+      expect(officerCase.body.extraction).toEqual(extraction);
+      expect(extraction).toMatchObject({
+        model: 'stand-in-model',
+        instructionsVersion: 'extract-test',
+      });
+      expect(extraction.documents.map((d: { kind: string }) => d.kind)).toEqual(
+        ['REQUEST_FORM', 'ROPA'],
+      );
+
+      const [form, ropa] = extraction.documents;
+      expect(form).toMatchObject({
+        documentName: expect.any(String),
+        extractedAt: '2026-11-30T08:00:00.000Z',
+      });
+      expect(form.fields.map((f: { fieldId: string }) => f.fieldId)).toEqual([
+        'F-R1',
+        'F-R2',
+        'F-R3',
+        'F-R4',
+        'F-R5',
+        'F-R6',
+      ]);
+      expect(form.fields[0]).toEqual({
+        fieldId: 'F-R1',
+        name: 'Request purpose',
+        state: 'found',
+        value: EXTRACTED_SECRET,
+        quote: `${EXTRACTED_SECRET}.`,
+      });
+      expect(form.fields[1]).toEqual({
+        fieldId: 'F-R2',
+        name: 'Request legal basis',
+        state: 'ambiguous',
+        note: AMBIGUOUS_NOTE,
+      });
+      // A value with no quote is never presented as found (§2.8).
+      expect(form.fields[2]).toEqual({
+        fieldId: 'F-R3',
+        name: 'Public interest and mandate',
+        state: 'not_found',
+      });
+      expect(form.fields[3]).toMatchObject({ state: 'not_found' });
+      expect(ropa.fields).toHaveLength(8);
+      expect(ropa.fields[1]).toMatchObject({
+        fieldId: 'F-P2',
+        state: 'found',
+        items: ['one', 'two'],
+      });
+
+      // The requester gets none of it, before or after the outcome.
+      const before = await requesterView(req.id);
+      expect(before.detail.body).not.toHaveProperty('extraction');
+      expectNothingForTheRequester(before.detail.text);
+      await decide(req.id, cookies.officer).expect(201);
+      const after = await requesterView(req.id);
+      expect(after.detail.body).not.toHaveProperty('extraction');
+      expectOnlyTheReducedReport(after.detail.text, JSON.stringify(after.row));
+    });
+
+    it('sees no extracted fields for a request with no pipeline run, and the officer neither', async () => {
+      const req = await newRequest('No run');
+      await prisma.dataSharingRequest.update({
+        where: { id: req.id },
+        data: { status: 'PROVIDER_RESPONDED' },
+      });
+      await prisma.flagReason.create({
+        data: {
+          requestId: req.id,
+          source: 'PROVIDER_OBJECTION',
+          text: OBJECTION,
+        },
+      });
+
+      const provider = await get(`/requests/${req.id}`, cookies.b).expect(200);
+      expect(provider.body.extraction).toBeNull();
+      const officerCase = await get(
+        `/review/requests/${req.id}`,
+        cookies.officer,
+      ).expect(200);
+      expect(officerCase.body.extraction).toBeNull();
+    });
     it.todo('sees its own corrections (§10)');
   });
 

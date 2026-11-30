@@ -1,5 +1,5 @@
 import type { RequestStatus } from "@/components/app/status-badge";
-import type { CheckReport, ReducedReport } from "@/lib/report";
+import type { CheckReport, Extraction, ReducedReport } from "@/lib/report";
 
 // GET /api/requests/:id (spec §4). Dates arrive as ISO strings.
 
@@ -46,4 +46,7 @@ export interface RequestDetail {
   // or null when the request had no pipeline run. The requester: present
   // only once the request has an outcome and had a run, and then reduced.
   report?: CheckReport | ReducedReport | null;
+  // Present only for the provider: the latest run's extracted fields, or
+  // null when the request had no pipeline run (§9.2, §12).
+  extraction?: Extraction | null;
 }

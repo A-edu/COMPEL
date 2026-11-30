@@ -26,6 +26,8 @@ Colours come from tokens in `app/globals.css` (`bg-canvas`, `bg-card`, `bg-sunke
 | `DecisionRecord` | `decision`, `basedOn` (source labels). Read-only, officers only. |
 | `CheckReportSection` | `report` (`lib/report.ts`): the full check report as a dossier section, with the not-cleared summary and superseded findings as history. Officer and provider only. |
 | `ReducedReportSection` | `report`: the requester's reduced report, once there is an outcome. Never pass it anything but the API's reduced report. |
+| `PurposeComparisonSection` | `report`: PC-01's request purpose beside the collection purpose and legal basis, each with its source text, from the finding's evidence; the explanation when the evidence is incomplete. Officer and provider only. |
+| `ExtractedFieldsSection` | `extraction`: each document's fields, found ones with value and source text, not-found and ambiguous ones marked (an ambiguous field shows its note), plus the model and instructions version. Officer and provider only. |
 | `WaitingTime` | `since` (ISO), optional `threshold` (defaults to `REMINDER_DAYS`): "Today", "1 day", "n days", semibold from the threshold. |
 
 Page content is a vertical stack: `<div className="flex flex-col gap-6">`. Use `lib/api.ts` for every API call, `lib/format.ts` for dates, and `toast.success` / `toast.error` from `sonner` for feedback.
