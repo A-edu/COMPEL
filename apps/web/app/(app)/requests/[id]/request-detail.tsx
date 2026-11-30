@@ -1,6 +1,10 @@
 import Link from "next/link";
 import { CaseHeader } from "@/components/app/case-header";
 import { CaseLayout } from "@/components/app/case-layout";
+import {
+  CheckReportSection,
+  ReducedReportSection,
+} from "@/components/app/check-report";
 import { DossierSection } from "@/components/app/dossier-section";
 import { EntityPair } from "@/components/app/entity-pair";
 import { FileRow } from "@/components/app/file-row";
@@ -12,6 +16,7 @@ import { StatusGlyph } from "@/components/app/status-badge";
 import { surface, surfaceFlush } from "@/components/app/surface";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import type { CheckReport, ReducedReport } from "@/lib/report";
 import { partyVariant } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { ResponseForm } from "./response-form";
@@ -35,6 +40,17 @@ export function RequestDetailView({
   onResponded: () => void;
 }) {
   const isProvider = request.myRole === "PROVIDER";
+  // The API sends the provider its full report and the requester, once
+  // there is an outcome, the reduced one; the role says which.
+  const fullReport = isProvider
+    ? ((request.report as CheckReport | null | undefined) ?? null)
+    : null;
+  const reducedReport = isProvider
+    ? null
+    : ((request.report as ReducedReport | undefined) ?? null);
+  // An approval of a request that went through the pipeline may be the
+  // system's or an officer's; the parties are not told which (§3.1).
+  const hadRun = request.report != null;
 
   return (
     <div className="flex flex-col gap-8">
@@ -55,7 +71,7 @@ export function RequestDetailView({
           isProvider ? (
             <ProviderPanel request={request} onResponded={onResponded} />
           ) : (
-            <Outcome status={request.status} />
+            <Outcome status={request.status} hadRun={hadRun} />
           )
         }
       >
@@ -80,10 +96,14 @@ export function RequestDetailView({
               ))}
             </ul>
           </DossierSection>
+          {fullReport && <CheckReportSection report={fullReport} />}
+          {reducedReport && <ReducedReportSection report={reducedReport} />}
           <DossierSection title="Record">
             <RecordTimeline
               events={
-                isProvider ? providerRecord(request) : requesterRecord(request)
+                isProvider
+                  ? providerRecord(request, hadRun)
+                  : requesterRecord(request, hadRun)
               }
             />
           </DossierSection>
@@ -96,11 +116,14 @@ export function RequestDetailView({
 // Only events the party's own data proves. Where the API proves an event but
 // not when, it has no time (docs/design/sprint-2.md -> Provider and requester
 // screens: Record).
-function outcomeEvent(status: RequestDetail["status"]): RecordEvent | null {
+function outcomeEvent(
+  status: RequestDetail["status"],
+  hadRun: boolean,
+): RecordEvent | null {
   if (status === "APPROVED") {
     return {
       key: "outcome",
-      title: "Approved by a compliance officer",
+      title: hadRun ? "Approved" : "Approved by a compliance officer",
       tone: "approved",
     };
   }
@@ -114,7 +137,10 @@ function outcomeEvent(status: RequestDetail["status"]): RecordEvent | null {
   return null;
 }
 
-function requesterRecord(request: RequestDetail): RecordEvent[] {
+function requesterRecord(
+  request: RequestDetail,
+  hadRun: boolean,
+): RecordEvent[] {
   const events: RecordEvent[] = [
     {
       key: "submitted",
@@ -131,12 +157,15 @@ function requesterRecord(request: RequestDetail): RecordEvent[] {
       tone: "approved",
     });
   }
-  const outcome = outcomeEvent(request.status);
+  const outcome = outcomeEvent(request.status, hadRun);
   if (outcome) events.push(outcome);
   return events;
 }
 
-function providerRecord(request: RequestDetail): RecordEvent[] {
+function providerRecord(
+  request: RequestDetail,
+  hadRun: boolean,
+): RecordEvent[] {
   const events: RecordEvent[] = [
     {
       key: "received",
@@ -155,7 +184,7 @@ function providerRecord(request: RequestDetail): RecordEvent[] {
   if (request.flagged) {
     events.push({ key: "review", title: "Sent for review", tone: "pending" });
   }
-  const outcome = outcomeEvent(request.status);
+  const outcome = outcomeEvent(request.status, hadRun);
   if (outcome) events.push(outcome);
   return events;
 }
@@ -203,9 +232,16 @@ function ProviderPanel({
   );
 }
 
-// The requester's outcome once an officer has decided. The party API sends
-// no decision date, so there is none here.
-function Outcome({ status }: { status: RequestDetail["status"] }) {
+// The requester's outcome once decided. The party API sends no decision
+// date, so there is none here. Who approved a request that went through the
+// pipeline is not the requester's to know (§3.1); only an officer rejects.
+function Outcome({
+  status,
+  hadRun,
+}: {
+  status: RequestDetail["status"];
+  hadRun: boolean;
+}) {
   if (status !== "APPROVED" && status !== "REJECTED") return null;
   const approved = status === "APPROVED";
 
@@ -220,7 +256,9 @@ function Outcome({ status }: { status: RequestDetail["status"] }) {
         {approved ? "Approved" : "Rejected"}
       </p>
       <p className="text-sm">
-        A compliance officer {approved ? "approved" : "rejected"} this request.
+        {approved && hadRun
+          ? "This request was approved."
+          : `A compliance officer ${approved ? "approved" : "rejected"} this request.`}
       </p>
       {!approved && (
         <>

@@ -5,6 +5,7 @@ import type {
   RequestStatus,
 } from '@prisma/client';
 import type { CheckReport } from '../pipeline/check-report.js';
+import { fullReportOf } from './request-report.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   STORAGE_SERVICE,
@@ -63,6 +64,10 @@ export interface ReviewCase {
   flagReasons: FlagReasonView[];
   // Null until an officer decides.
   decision: DecisionView | null;
+  // The full check report (Sprint 3 spec §3.6, §9.1): the one stored with
+  // the decision once decided, otherwise as it stands. Null for a request
+  // with no pipeline run, so a case from before Sprint 3 is unchanged.
+  report: CheckReport | null;
 }
 
 // Officers get the slug for the entity tags; party routes never do.
@@ -131,8 +136,10 @@ export class ReviewCaseService {
     });
     const { decision } = request;
     const active = request.flagReasons.filter((r) => r.supersededAt === null);
+    const report = await fullReportOf(this.prisma, request.id, decision);
     return {
       ...request,
+      report,
       decision: decision && {
         ...decision,
         report: decision.report as unknown as CheckReport | null,

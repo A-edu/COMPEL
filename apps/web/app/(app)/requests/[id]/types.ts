@@ -1,4 +1,5 @@
 import type { RequestStatus } from "@/components/app/status-badge";
+import type { CheckReport, ReducedReport } from "@/lib/report";
 
 // GET /api/requests/:id (spec §4). Dates arrive as ISO strings.
 
@@ -41,4 +42,8 @@ export interface RequestDetail {
   // Present only for the requester, while a request the pipeline did not
   // auto-clear waits for an officer (Sprint 3 spec §2.7).
   underReview?: true;
+  // Sprint 3 spec §3.6, §9.1. The provider: always present, its full report
+  // or null when the request had no pipeline run. The requester: present
+  // only once the request has an outcome and had a run, and then reduced.
+  report?: CheckReport | ReducedReport | null;
 }

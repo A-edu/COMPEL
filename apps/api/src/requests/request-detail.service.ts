@@ -2,13 +2,15 @@ import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import type { DocumentKind, Position, RequestStatus } from '@prisma/client';
 import type { Readable } from 'node:stream';
 import type { SessionUser } from '../auth/session-user.js';
+import type { CheckReport, ReducedReport } from '../pipeline/check-report.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   STORAGE_SERVICE,
   type StorageService,
 } from '../storage/storage.interface.js';
-import { ACTIVE_REASON, isFlagged } from './flag-reasons.js';
+import { ACTIVE_REASON, DECIDED, isFlagged } from './flag-reasons.js';
 import { RequestScope, type RequestRole } from './request-scope.js';
+import { fullReportOf, reducedReportOf } from './request-report.js';
 
 export const DOCUMENT_NOT_FOUND = 'Document not found.';
 
@@ -41,6 +43,11 @@ export interface ProviderResponseView {
 // spec §3.1). `underReview` is present only for the requester, on a request
 // the pipeline did not auto-clear and nobody has decided yet (Sprint 3 spec
 // §2.7, §3.1); it says nothing about why.
+//
+// `report` (Sprint 3 spec §3.6, §9.1): for the provider, always present, the
+// full report or null when the request has had no pipeline run; for the
+// requester, present only once the request has an outcome and had a run,
+// and then only the reduced report.
 export interface RequestDetail {
   id: string;
   reference: string;
@@ -54,6 +61,7 @@ export interface RequestDetail {
   providerResponse?: ProviderResponseView | null;
   flagged?: true;
   underReview?: true;
+  report?: CheckReport | ReducedReport | null;
 }
 
 export interface DocumentDownload {
@@ -119,10 +127,23 @@ export class RequestDetailService {
         where: { requestId: request.id, ...ACTIVE_REASON },
       });
       if (isFlagged(request.status, reasons)) detail.flagged = true;
-    } else if (
-      await requesterSeesUnderReview(this.prisma, request.id, request.status)
-    ) {
-      detail.underReview = true;
+      detail.report = await fullReportOf(
+        this.prisma,
+        request.id,
+        await this.decisionOf(request.id),
+      );
+    } else {
+      if (
+        await requesterSeesUnderReview(this.prisma, request.id, request.status)
+      ) {
+        detail.underReview = true;
+      }
+      // Never loaded before an outcome, so the requester's detail cannot
+      // carry any of the report by accident.
+      if (DECIDED.includes(request.status)) {
+        const report = reducedReportOf(await this.decisionOf(request.id));
+        if (report) detail.report = report;
+      }
     }
     return detail;
   }
@@ -158,6 +179,15 @@ export class RequestDetailService {
       mimeType: document.mimeType,
       sizeBytes: document.sizeBytes,
     };
+  }
+
+  // The outcome and stored report of a decision, never its justification or
+  // officer, which are for officers alone.
+  private decisionOf(requestId: string) {
+    return this.prisma.decision.findUnique({
+      where: { requestId },
+      select: { outcome: true, report: true },
+    });
   }
 
   private async providerResponse(

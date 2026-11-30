@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { CaseHeader } from "@/components/app/case-header";
+import { CheckReportSection } from "@/components/app/check-report";
 import { CaseLayout } from "@/components/app/case-layout";
 import { DecisionRecord } from "@/components/app/decision-record";
 import { DossierSection } from "@/components/app/dossier-section";
@@ -133,6 +134,8 @@ function Dossier({ request }: { request: ReviewCase }) {
           </ul>
         </DossierSection>
       )}
+
+      {request.report && <CheckReportSection report={request.report} />}
 
       {/* The objection text is already a flag reason, so it isn't repeated. */}
       <DossierSection title="Provider's response">

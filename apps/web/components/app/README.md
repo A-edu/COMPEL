@@ -24,6 +24,8 @@ Colours come from tokens in `app/globals.css` (`bg-canvas`, `bg-card`, `bg-sunke
 | `FileRow` | `requestId`, `document`, optional `basePath` (`/api/review/requests` for officers). Downloads the document. |
 | `RecordTimeline` | `events`: `{ key, title, detail?, time?, tone? }[]`, in order. `tone`: `neutral`, `pending`, `approved` or `alert`. Leave `time` out when the API proves an event but not when. |
 | `DecisionRecord` | `decision`, `basedOn` (source labels). Read-only, officers only. |
+| `CheckReportSection` | `report` (`lib/report.ts`): the full check report as a dossier section, with the not-cleared summary and superseded findings as history. Officer and provider only. |
+| `ReducedReportSection` | `report`: the requester's reduced report, once there is an outcome. Never pass it anything but the API's reduced report. |
 | `WaitingTime` | `since` (ISO), optional `threshold` (defaults to `REMINDER_DAYS`): "Today", "1 day", "n days", semibold from the threshold. |
 
 Page content is a vertical stack: `<div className="flex flex-col gap-6">`. Use `lib/api.ts` for every API call, `lib/format.ts` for dates, and `toast.success` / `toast.error` from `sonner` for feedback.
