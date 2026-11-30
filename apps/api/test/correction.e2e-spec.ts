@@ -637,6 +637,102 @@ describe('Correction on a flagged request (e2e, §10)', () => {
     });
   });
 
+  describe('when the provider is offered a correction', () => {
+    const offered = async (id: string) =>
+      (await get(`/requests/${id}`, cookies.b).expect(200)).body.correctable as
+        true | undefined;
+
+    it('offers one for a failed RoPA-dependent check, with or without an objection', async () => {
+      const { req } = await flagged('ENDORSED', { 'FL-12': 'NOT_FOUND' });
+      expect(await offered(req.id)).toBe(true);
+      const { req: objected } = await flagged('OBJECTED', {
+        'CD-04': 'INCONSISTENT',
+      });
+      expect(await offered(objected.id)).toBe(true);
+    });
+
+    it('offers one for a pipeline error, which a correction’s run clears', async () => {
+      useSteps(steps, [
+        {
+          name: 'broken',
+          run: () => Promise.reject(new Error('Simulated failure.')),
+        },
+      ]);
+      const { request: req } = await createTestRequest(prisma, {
+        from: a,
+        to: b,
+      });
+      await respond(req.id).expect(201);
+      await pipeline.drain();
+      expect(await offered(req.id)).toBe(true);
+    });
+
+    it('offers none when only the objection or checks on the requester’s documents flagged it', async () => {
+      const { req: objected } = await flagged('OBJECTED', {});
+      expect(await offered(objected.id)).toBeUndefined();
+      const { req: requesters } = await flagged('ENDORSED', {
+        'FL-05': 'NOT_FOUND',
+        'CD-03': 'INCONSISTENT',
+      });
+      expect(await offered(requesters.id)).toBeUndefined();
+
+      const { request: before } = await createTestRequest(prisma, {
+        from: a,
+        to: b,
+      });
+      await recordSprint2Response(prisma, {
+        requestId: before.id,
+        providerUserId: b.dpo.id,
+        position: 'OBJECTED',
+        objection: OBJECTION,
+      });
+      expect(await offered(before.id)).toBeUndefined();
+    });
+
+    it('stops offering one once the correction leaves only reasons it cannot clear', async () => {
+      const { req } = await flagged('ENDORSED', {
+        'FL-12': 'NOT_FOUND',
+        'FL-05': 'NOT_FOUND',
+      });
+      expect(await offered(req.id)).toBe(true);
+
+      useSteps(steps, [
+        standInExtraction().step,
+        ...standInChecks({ 'FL-05': 'NOT_FOUND' }),
+      ]);
+      await correct(req.id).expect(201);
+      await pipeline.drain();
+      expect(await statusOf(req.id)).toBe('PROVIDER_RESPONDED');
+      expect(await offered(req.id)).toBeUndefined();
+    });
+
+    it('offers none mid-run, once decided, or to anyone but the provider', async () => {
+      const gate = gatedStep();
+      useSteps(steps, [gate.step, ...standInChecks(flaggedResults)]);
+      const { request: req } = await createTestRequest(prisma, {
+        from: a,
+        to: b,
+      });
+      await respond(req.id).expect(201);
+      await gate.started;
+      expect(await offered(req.id)).toBeUndefined();
+      gate.open();
+      await pipeline.drain();
+      expect(await offered(req.id)).toBe(true);
+
+      const requester = await get(`/requests/${req.id}`, cookies.a).expect(200);
+      expect(requester.body).not.toHaveProperty('correctable');
+      const officerCase = await get(
+        `/review/requests/${req.id}`,
+        cookies.officer,
+      ).expect(200);
+      expect(officerCase.body).not.toHaveProperty('correctable');
+
+      await decide(req.id).expect(201);
+      expect(await offered(req.id)).toBeUndefined();
+    });
+  });
+
   describe('an officer deciding while the provider corrects', () => {
     it('records exactly one of the two, and tells the other user', async () => {
       for (let i = 0; i < 3; i++) {

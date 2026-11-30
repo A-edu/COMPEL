@@ -60,4 +60,7 @@ export interface RequestDetail {
   // Present only for the provider: the latest run's extracted fields, or
   // null when the request had no pipeline run (§9.2, §12).
   extraction?: Extraction | null;
+  // Present only for the provider, while the request is flagged and a
+  // correction of the RoPA entry could clear one of its reasons (§10).
+  correctable?: true;
 }

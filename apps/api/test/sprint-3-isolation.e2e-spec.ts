@@ -58,6 +58,8 @@ const ALWAYS_HIDDEN = [
   AMBIGUOUS_NOTE,
   'extraction',
   'instructionsVersion',
+  'correctable',
+  'corrections',
   'evidence',
   'superseded',
   'summary',

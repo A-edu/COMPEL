@@ -15,6 +15,7 @@ import {
 } from '../storage/storage.interface.js';
 import { ACTIVE_REASON, DECIDED, isFlagged } from './flag-reasons.js';
 import { RequestScope, type RequestRole } from './request-scope.js';
+import { correctionCanHelp } from './request-correction.service.js';
 import { extractionOf, type ExtractionView } from './request-extraction.js';
 import { fullReportOf, reducedReportOf } from './request-report.js';
 import { requesterStatus, type RequesterStatus } from './requester-status.js';
@@ -102,6 +103,10 @@ export async function loadProviderResponse(
 //
 // `extraction` (§9.2, §12): the provider's only, always present, null when
 // the request has had no pipeline run. The requester never has the key.
+//
+// `correctable` (§10): the provider's only, present while the request is
+// flagged and a correction could clear one of its reasons
+// (correctionCanHelp()).
 export interface RequestDetail {
   id: string;
   reference: string;
@@ -117,6 +122,9 @@ export interface RequestDetail {
   underReview?: true;
   report?: CheckReport | ReducedReport | null;
   extraction?: ExtractionView | null;
+  // The provider's only: present while the request is flagged and a
+  // correction of the RoPA entry could clear one of its reasons (§10).
+  correctable?: true;
 }
 
 export interface DocumentDownload {
@@ -181,7 +189,12 @@ export class RequestDetailService {
       const reasons = await this.prisma.flagReason.count({
         where: { requestId: request.id, ...ACTIVE_REASON },
       });
-      if (isFlagged(request.status, reasons)) detail.flagged = true;
+      if (isFlagged(request.status, reasons)) {
+        detail.flagged = true;
+        if (await correctionCanHelp(this.prisma, request.id)) {
+          detail.correctable = true;
+        }
+      }
       detail.report = await fullReportOf(
         this.prisma,
         request.id,

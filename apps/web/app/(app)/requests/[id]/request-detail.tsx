@@ -73,11 +73,7 @@ export function RequestDetailView({
       <CaseLayout
         aside={
           isProvider ? (
-            <ProviderPanel
-              request={request}
-              hadRun={hadRun}
-              onResponded={onResponded}
-            />
+            <ProviderPanel request={request} onResponded={onResponded} />
           ) : (
             <Outcome status={request.status} hadRun={hadRun} />
           )
@@ -210,13 +206,9 @@ function providerRecord(
 // response read-only, beneath the review strip while it is under review.
 function ProviderPanel({
   request,
-  hadRun,
   onResponded,
 }: {
   request: RequestDetail;
-  // The request went through the pipeline, so its RoPA entry can be
-  // corrected while it is under review (§10).
-  hadRun: boolean;
   onResponded: () => void;
 }) {
   if (
@@ -227,7 +219,10 @@ function ProviderPanel({
   }
   if (!request.providerResponse) return null;
 
-  const canCorrect = Boolean(request.flagged) && hadRun;
+  // Offered only when a correction could clear one of the reasons: the API
+  // decides (`correctable`, §10). An objection, or checks on the
+  // requester's documents alone, are for the officer.
+  const canCorrect = request.correctable === true;
   const rerunning =
     request.status === "UNDER_AUTOMATED_REVIEW" &&
     request.providerResponse.corrections.length > 0;

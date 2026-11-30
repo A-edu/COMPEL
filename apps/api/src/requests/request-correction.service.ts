@@ -9,6 +9,8 @@ import type { SessionUser } from '../auth/session-user.js';
 import { DocumentStorage } from '../documents/document-storage.js';
 import { planCorrectionRun } from '../pipeline/correction-plan.js';
 import { PipelineRunner } from '../pipeline/pipeline-runner.service.js';
+import { FLAG_SOURCE_PIPELINE } from '../pipeline/pipeline.constants.js';
+import { ROPA_DEPENDENT_CHECKS } from '../pipeline/rule-set.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ACTIVE_REASON, DECIDED, FLAGGED, isFlagged } from './flag-reasons.js';
 import { RequestScope } from './request-scope.js';
@@ -149,6 +151,31 @@ export class RequestCorrectionService {
       this.logger.error(`Could not remove ${storageKey}`, error);
     }
   }
+}
+
+// Whether a correction of the RoPA entry could clear any of the request's
+// active flag reasons: a failed RoPA-dependent check, or a pipeline error
+// (a correction's run supersedes it, §3.2). An objection, and checks on the
+// requester's documents alone, are never re-run by a correction, so a
+// request flagged only by those gains nothing from one. The provider's
+// screen offers a correction only when this holds; the endpoint itself
+// accepts any flagged, undecided request (§10).
+export async function correctionCanHelp(
+  db: Prisma.TransactionClient,
+  requestId: string,
+): Promise<boolean> {
+  const helped = await db.flagReason.count({
+    where: {
+      requestId,
+      ...ACTIVE_REASON,
+      source: FLAG_SOURCE_PIPELINE,
+      OR: [
+        { findingId: null },
+        { finding: { checkId: { in: [...ROPA_DEPENDENT_CHECKS] } } },
+      ],
+    },
+  });
+  return helped > 0;
 }
 
 function refuseUnlessCorrectable(
